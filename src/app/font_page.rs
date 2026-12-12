@@ -1,21 +1,16 @@
-//! Settings → Terminal → Advanced font settings: the line height, the character spacing,
-//! which of bold and italic are drawn, and the ordered fallback fonts. The first three apply
-//! to every terminal as they change, with a preview above them; the fallback list, like the
-//! terminal font, is used when the client is reopened.
+//! Weight, spacing, shaping and fallback controls for the live terminal grid.
 use super::{
     panel::Intent,
     settings_kit::{
         ChipTone, button, card, footnote, on_return, page, row_frame, section, select_row, setting,
         state_chip, stepper, words,
     },
-    settings_nav::SubPage,
     term::{self, Metrics},
-    terminal_page::{Inks, preview, typography_sample},
     theme::*,
     widgets::Pill,
     workspace::Workspace,
 };
-use rex_rune::settings::typography::{BoldItalic, SpacingUnit, Typography};
+use rex_rune::settings::typography::{BoldItalic, Typography};
 use rune::{El, Tx, row, text};
 use rune_kit::{IconButton, Switch};
 
@@ -34,15 +29,17 @@ fn signed(value: i16) -> String {
 pub fn summary(s: &Workspace) -> String {
     let font = &s.settings.terminal.font;
     let mut parts = Vec::new();
+    if font.bold_weight() != 700 {
+        parts.push(format!("Bold {}", font.bold_weight()));
+    }
     if font.line_height() != 0 {
         parts.push(format!("Line height {}%", signed(font.line_height())));
     }
     if font.spacing() != 0 {
-        parts.push(format!(
-            "Spacing {}{}",
-            signed(font.spacing()),
-            font.spacing_unit.suffix()
-        ));
+        parts.push(format!("Spacing {}%", signed(font.spacing())));
+    }
+    if font.kerning_effective() {
+        parts.push("Kerning".to_owned());
     }
     if font.ligatures_effective() {
         parts.push("Ligatures".to_owned());
@@ -62,23 +59,111 @@ pub fn summary(s: &Workspace) -> String {
     }
 }
 
-fn metrics_card(s: &Workspace, inks: &Inks) -> El {
+/// Keep the default reachable and a saved weight visible after switching families.
+fn weight_choices(available: &[u16], current: u16, default: u16) -> Vec<u16> {
+    let mut weights = available.to_vec();
+    weights.extend([current, default]);
+    weights.sort_unstable();
+    weights.dedup();
+    weights
+}
+
+fn weight_label(weight: u16) -> String {
+    let name = match weight {
+        100 => "Thin",
+        200 => "ExtraLight",
+        300 => "Light",
+        400 => "Regular",
+        500 => "Medium",
+        600 => "SemiBold",
+        700 => "Bold",
+        800 => "ExtraBold",
+        900 => "Black",
+        _ => return weight.to_string(),
+    };
+    format!("{name} ({weight})")
+}
+
+pub(super) fn weight_row(s: &Workspace, bold: bool) -> El {
     let font = &s.settings.terminal.font;
-    let unit = font.spacing_unit;
-    let ligatures_available = font.ligatures_available();
-    let ligatures_help = if ligatures_available {
+    let available = s.fonts.weights;
+    let hint = match available.len() {
+        0 => "Choose the weight for ordinary text.".to_owned(),
+        1 => "One weight available.".to_owned(),
+        n => format!("Choose from {n} weights."),
+    };
+    let (key, label, detail, current, default) = if bold {
+        (
+            "bold-weight",
+            "Bold weight",
+            "For text marked bold by a program.",
+            font.bold_weight(),
+            700,
+        )
+    } else {
+        (
+            "font-style",
+            "Font style",
+            hint.as_str(),
+            font.normal_weight(),
+            400,
+        )
+    };
+    let weights = weight_choices(available, current, default);
+    let labels: Vec<_> = weights
+        .iter()
+        .map(|&weight| {
+            if available.contains(&weight) {
+                weight_label(weight)
+            } else if weight == default {
+                format!("Default ({weight})")
+            } else {
+                format!("{weight} (nearest)")
+            }
+        })
+        .collect();
+    select_row(
+        key,
+        label,
+        detail,
+        &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+        weights
+            .iter()
+            .position(|&w| w == current)
+            .unwrap_or_default(),
+        if bold {
+            |s, i, _| {
+                let weights =
+                    weight_choices(s.fonts.weights, s.settings.terminal.font.bold_weight(), 700);
+                if let Some(&weight) = weights.get(i) {
+                    s.edit_typography(|font| font.set_bold_weight(weight));
+                }
+            }
+        } else {
+            |s, i, _| {
+                let weights = weight_choices(
+                    s.fonts.weights,
+                    s.settings.terminal.font.normal_weight(),
+                    400,
+                );
+                if let Some(&weight) = weights.get(i) {
+                    s.edit_typography(|font| font.set_normal_weight(weight));
+                }
+            }
+        },
+    )
+}
+
+fn metrics_card(s: &Workspace) -> El {
+    let font = &s.settings.terminal.font;
+    let shaping_available = font.shaping_available();
+    let ligatures_help = if shaping_available {
         "Join character sequences in fonts that support them."
     } else {
-        "Ligatures need character spacing set to 0."
+        "Ligatures need character spacing set to 0%."
     };
     card([
-        preview(
-            s,
-            "advanced-font-preview",
-            "Typography preview: regular, bold and italic text as terminals set it.",
-            inks,
-            &typography_sample(inks),
-        ),
+        weight_row(s, true),
         setting(
             "Line height",
             "Added to the height of every row, from \u{2212}20% to +100%.",
@@ -89,37 +174,32 @@ fn metrics_card(s: &Workspace, inks: &Inks) -> El {
                 |s, _| s.edit_typography(|font| font.step_line_height(1)),
             ),
         ),
-        // The value carries its unit, as Line height's does, and the unit has a row of its
-        // own: the two steppers are alone in their slots, so they line up on both edges.
         setting(
             "Character spacing",
-            "Added to the width of every character.",
+            "Added to each character’s width, from \u{2212}30% to +100%.",
             stepper(
                 "char-spacing",
-                format!("{}{}", signed(font.spacing()), unit.suffix()),
+                format!("{}%", signed(font.spacing())),
                 |s, _| s.edit_typography(|font| font.step_spacing(-1)),
                 |s, _| s.edit_typography(|font| font.step_spacing(1)),
             ),
         ),
-        select_row(
-            "char-spacing-unit",
-            "Spacing unit",
-            match unit {
-                SpacingUnit::Px => "Points, from \u{2212}3 to +12.",
-                SpacingUnit::Percent => {
-                    "A share of the character's width, from \u{2212}30% to +100%."
-                }
+        setting(
+            "Kerning",
+            if shaping_available {
+                "Use pair spacing that preserves the grid."
+            } else {
+                "Kerning needs character spacing set to 0%."
             },
-            &SpacingUnit::ALL.map(SpacingUnit::name),
-            SpacingUnit::ALL
-                .iter()
-                .position(|choice| *choice == unit)
-                .unwrap_or_default(),
-            |s, i, _| {
-                s.edit_typography(|font| {
-                    font.set_spacing_unit(SpacingUnit::ALL[i.min(SpacingUnit::ALL.len() - 1)])
+            Switch::new(font.kerning)
+                .label("Kerning")
+                .hide_label()
+                .disabled(!shaping_available)
+                .on_toggle(|s: &mut Workspace| {
+                    s.edit_typography(|font| font.kerning = !font.kerning)
                 })
-            },
+                .build(palette().kit())
+                .key("kerning"),
         ),
         setting(
             "Ligatures",
@@ -127,7 +207,7 @@ fn metrics_card(s: &Workspace, inks: &Inks) -> El {
             Switch::new(font.ligatures)
                 .label("Ligatures")
                 .hide_label()
-                .disabled(!ligatures_available)
+                .disabled(!shaping_available)
                 .on_toggle(|s: &mut Workspace| {
                     s.edit_typography(|font| font.ligatures = !font.ligatures)
                 })
@@ -233,16 +313,8 @@ fn fallbacks(s: &Workspace) -> El {
             .enumerate()
             .map(|(index, family)| fallback_row(s, index, family, list.len())),
     );
-    let pending = if *list != s.fonts.saved_fallbacks {
-        "The list changed and applies when you reopen the client."
-    } else {
-        "A change to the list applies when you reopen the client."
-    };
     let mut notes = vec![
-        footnote(format!(
-            "{pending} After the list come the bundled IBM Plex Mono and Symbols Nerd Font, then the system's own fallbacks for other scripts and symbols."
-        ))
-        .key("fallback-note"),
+        footnote("After these fonts, Rex tries the bundled IBM Plex Mono and Symbols Nerd Font, then the system's own fallbacks.").key("fallback-note"),
     ];
     if let Some(launch) = &s.fonts.launch_fallbacks {
         notes.push(
@@ -256,41 +328,30 @@ fn fallbacks(s: &Workspace) -> El {
     section("Fallback fonts", std::iter::once(card(rows)).chain(notes))
 }
 
-/// The Advanced font settings page.
+/// Shared by the expanded controls and the Settings search index.
 pub fn advanced(s: &Workspace) -> El {
-    let inks = Inks::of(s);
-    page([
-        section(
-            "Metrics",
-            [
-                metrics_card(s, &inks),
-                footnote(
-                    "Every terminal follows at once, and one this client sizes is told its new rows and columns. Box drawing and block characters fill their cells at any setting.",
-                ),
-            ],
-        ),
-        fallbacks(s),
-    ])
+    page([metrics_card(s), fallbacks(s)])
 }
 
 impl Workspace {
     /// The cell and text style terminals are drawn with now: the font size, in
     /// points converted to logical pixels, and the typography settings.
     pub fn metrics(&self) -> Metrics {
-        let mut metrics = term::metrics_for(
+        let mut metrics = term::metrics_for_family(
             self.settings.font_size * super::platform::fonts::PT_TO_PX,
             &self.settings.terminal.font,
+            self.fonts.family,
         );
-        metrics.ligatures = metrics.ligatures
-            && super::fonts::primary_covers_ascii(
-                self.terminal_family.or(self.stand_in_family),
-                metrics.style,
-            );
+        if metrics.shaping()
+            && !super::fonts::primary_covers_ascii(self.fonts.drawn(), metrics.style)
+        {
+            metrics.ligatures = false;
+            metrics.kerning = false;
+        }
         metrics
     }
 
-    /// The cell changed (the font size, the line height or the character spacing): every
-    /// terminal this client sizes is told the rows and columns it now has.
+    /// When the cell changes, tell each terminal this client sizes its new rows and columns.
     pub fn resize_terminals(&mut self) {
         let cell = self.metrics().cell;
         for term in self.terminals.values_mut() {
@@ -316,13 +377,6 @@ impl Workspace {
         }
     }
 
-    /// Show the Advanced font settings page, reading the installed families, so a fallback
-    /// that isn't installed says so once they are read.
-    pub fn open_advanced_fonts(&mut self, tx: &mut Tx) {
-        self.font_catalog();
-        self.open_sub_page(SubPage::AdvancedFont, tx);
-    }
-
     fn fallback_at(&self, family: &str) -> Option<usize> {
         self.settings
             .font_fallbacks
@@ -343,6 +397,7 @@ impl Workspace {
             None => "fallback-add".to_owned(),
         };
         tx.focus(next, tx.focus_visible());
+        self.apply_font_family();
         self.save();
     }
 
@@ -365,6 +420,7 @@ impl Workspace {
         } else if to + 1 == list.len() {
             tx.focus(format!("fallback-up:{family}"), tx.focus_visible());
         }
+        self.apply_font_family();
         self.save();
     }
 }

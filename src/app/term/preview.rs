@@ -127,7 +127,7 @@ pub fn sample(key: &str, sample: &Sample<'_>, m: &Metrics, colors: &TermColors) 
             }),
             cursor: sample
                 .cursor
-                .filter(|&((_, line), _)| m.ligatures && line == y)
+                .filter(|&((_, line), _)| m.shaping() && line == y)
                 .map(|((col, _), _)| col),
             ..Marks::default()
         };

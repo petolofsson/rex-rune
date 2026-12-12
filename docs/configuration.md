@@ -516,12 +516,32 @@ picker does not load every installed font. The catalog of installed families
 (fontconfig's on Linux, Core Text's on macOS) is read once per launch, on a thread
 of its own; without fontconfig on Linux the bundled families remain available.
 Monospaced excludes proportional and mixed-spacing families; installed dual-width
-CJK families count as fixed-pitch. **Font style** chooses the face of ordinary
-text. **Advanced font settings** has line height (−20% to +100%), character
-spacing (−3 to +12 points, or −30% to +100%), program bold/italic rendering, and an
-ordered fallback list with Add, Move up/down and Remove. The new subpage
-participates in Settings search and Back/Forward history. Family changes take
-effect when you reopen the client; they do not restart the server or its sessions.
+CJK families count as fixed-pitch. Choosing a font or changing its size
+updates the preview and open panes in this window at once. Rex saves the choice
+for the next launch. Reopen the client to discover fonts installed while it was
+running.
+
+**Font style** lists the chosen family's weights, including steps of 100 for
+variable fonts. The default weight for ordinary text is 400. Turn on **Italic**
+to slant the chosen weight. Expand **Advanced font settings** to choose a
+**Bold weight** for text programs mark bold (default 700). If a family lacks a
+saved weight, Rex uses the closest face. The optional settings are
+`terminal.font.normal_weight` and `terminal.font.bold_weight`. Older Bold and
+Bold Italic styles keep their appearance.
+
+Under **Advanced font settings**, **Line height** (−20% to +100%) and
+**Character spacing** (−30% to +100%) both change in 1% steps. At 0% the
+terminal uses its usual row height and the font’s own character width. Rex
+uses the startup font and size to turn older point spacing into the nearest
+supported percentage. It saves that change once. In hand-edited files, set
+`terminal.font.spacing_unit` to `"percent"` alongside `terminal.font.spacing`.
+A nonzero value without a unit is read as points for older files.
+The group also includes bold and italic rendering and an ordered fallback
+list with Add, Move up/down and Remove. Kerning
+(`terminal.font.kerning`) and ligatures are opt-in. They apply at zero character
+spacing when the font supports them and the text fits the grid. Search opens
+the matching controls. Back or Escape collapses the group.
+
 The initial family is `JetBrainsMono Nerd Font`. An unavailable family uses SF
 Mono, else Menlo, on macOS; Cascadia Mono, else Consolas, on Windows; and bundled
 IBM Plex Mono on Linux, keeping the saved choice for when it is installed. Missing glyphs come from the named fallbacks in order,
@@ -535,10 +555,10 @@ the families you name. Font files are memory-mapped rather than
 copied. Linux discovery of the automatic fallbacks includes fontconfig's fonts,
 including fonts installed through Nix. Fallback faces supply missing glyphs
 without changing the primary font's grid metrics; install a suitable CJK font,
-such as Noto Sans CJK, for Chinese, Japanese and Korean. `--font` and
-`--font-fallback` take precedence over saved family choices without replacing
-them, so remove those flags from launchers when you want Settings to control the
-family. Saved-versus-active help explains pending changes and launch overrides.
+such as Noto Sans CJK, for Chinese, Japanese and Korean. The `--font` flag sets
+the initial family. Choosing a family in Settings replaces it immediately.
+A launcher that supplies `--font-fallback` overrides the ordered list for
+that launch. Remove launch flags to use saved choices on startup.
 Style and metric preferences apply live to the grid, previews, sprites, cursor,
 selection, find and mouse coordinates; only owned panes send new sizes, with no
 ownership claim or split-layout change. Defaults preserve the existing metrics and

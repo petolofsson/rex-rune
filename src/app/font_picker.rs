@@ -41,6 +41,17 @@ pub struct FontPick {
 
 /// What the font settings keep beside the saved preferences.
 pub struct FontState {
+    /// The name the user asked for, including any --font override. Keep it even
+    /// if the font is missing so Settings can explain what happened.
+    pub requested: String,
+    /// The requested family if it is available.
+    pub terminal: Option<&'static str>,
+    /// The system monospace family used when the requested family is missing.
+    pub stand_in: Option<&'static str>,
+    /// The startup mono slot or the current primary and ordered fallbacks.
+    pub family: rune::Family,
+    /// Available weights follow the active family.
+    pub weights: &'static [u16],
     /// The families a picker lists: read on the `rex-fonts` thread; None until then.
     pub catalog: Option<Vec<Family>>,
     /// The catalog's families the open picker lists, in order: those of its scope that
@@ -49,19 +60,38 @@ pub struct FontState {
     /// The fallback fonts `--font-fallback` gave this launch, which it uses in place of the
     /// saved list.
     pub launch_fallbacks: Option<Vec<String>>,
-    /// The saved fallback list when the client started, to tell a pending change from the
-    /// list in use.
-    pub saved_fallbacks: Vec<String>,
 }
 impl FontState {
-    pub fn new(options: &Options, settings: &Settings) -> Self {
-        Self {
+    pub fn new(options: &Options, settings: &Settings, launch: Option<&fonts::Fonts>) -> Self {
+        let mut state = Self {
+            requested: options.fonts(settings).0.to_owned(),
+            terminal: None,
+            stand_in: None,
+            weights: fonts::weights(None),
             catalog: None,
             shown: Vec::new(),
             launch_fallbacks: (!options.font_fallback.is_empty())
                 .then(|| options.font_fallback.clone()),
-            saved_fallbacks: settings.font_fallbacks.clone(),
+            family: rune::Family::Mono,
+        };
+        if let Some(launch) = launch {
+            state.use_resolved(launch, rune::Family::Mono);
         }
+        state
+    }
+
+    /// Keep the grid, the name in Settings and the weight menu on the same face.
+    /// Rune's Mono slot holds the startup stack. Later picks name their stack directly.
+    fn use_resolved(&mut self, resolved: &fonts::Fonts, family: rune::Family) {
+        self.family = family;
+        self.terminal = resolved.terminal;
+        self.stand_in = resolved.stand_in;
+        self.weights = fonts::weights(self.drawn());
+    }
+
+    /// With neither a primary nor a stand-in, Rune uses bundled IBM Plex Mono.
+    pub fn drawn(&self) -> Option<&'static str> {
+        self.terminal.or(self.stand_in)
     }
 
     /// Whether `family` is installed (or bundled), once the catalog has been read.
@@ -257,9 +287,24 @@ impl Workspace {
         self.list_fonts();
     }
 
-    /// Take `family` from the open picker: the terminal font from now on, or one more
-    /// fallback. Either is saved at once and used when the client is reopened; the picker
-    /// closes, back to the Settings page it was opened from.
+    /// Resolve exactly the stack used on startup. A named stack lets every open
+    /// pane and preview change together without rebuilding the window.
+    pub(super) fn apply_font_family(&mut self) {
+        let cell = self.metrics().cell;
+        let fallbacks = self
+            .fonts
+            .launch_fallbacks
+            .as_deref()
+            .unwrap_or(&self.settings.font_fallbacks);
+        let resolved = fonts::load(&self.fonts.requested, fallbacks);
+        self.fonts
+            .use_resolved(&resolved, rune::Family::Named(resolved.families.1));
+        if self.metrics().cell != cell {
+            self.resize_terminals();
+        }
+    }
+
+    /// Save the chosen primary or fallback, then return to Settings.
     pub(super) fn pick_font(&mut self, family: String, tx: &mut Tx) {
         let Some(pick) = self.font_pick() else { return };
         let mut fallbacks = self.settings.font_fallbacks.clone();
@@ -279,16 +324,18 @@ impl Workspace {
                 return;
             }
         };
-        let changed = primary != self.settings.font_family;
+        // An explicit choice also replaces --font, even when reselecting the saved family.
+        if pick.purpose == FontPurpose::Terminal {
+            self.fonts.requested.clone_from(&primary);
+        }
         self.settings.font_family = primary;
         self.settings.font_fallbacks = fallbacks;
+        self.apply_font_family();
+        tx.instant();
         self.save();
         match self.settings_back() {
             Some(back) => self.panel = Some(back),
             None => self.close_panel(tx),
-        }
-        if changed && self.settings.font_family != self.launch_saved_font {
-            self.inform(format!("{family} saved. Reopen the client to use it."));
         }
     }
 }

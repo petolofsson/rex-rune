@@ -3,12 +3,15 @@
 //! families, for the font pickers in Settings. Where families are found is
 //! [`super::platform::fonts`].
 use super::platform::fonts as system;
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{LazyLock, Mutex, OnceLock},
+};
 
 pub struct Fonts {
     pub files: &'static [&'static [u8]],
     pub families: (&'static str, &'static str),
-    /// The resolved primary family, for Settings; the grid uses the mono slot's full stack.
+    /// Settings names the primary family. The grid uses the full stack.
     pub terminal: Option<&'static str>,
     /// The platform's monospaced family the grid uses when the primary family is not
     /// installed ([`system::STAND_INS`]); None leaves bundled IBM Plex Mono.
@@ -33,8 +36,18 @@ fn files() -> &'static [&'static [u8]] {
     })
 }
 
-fn leak(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
+// Rune stores a static name in each style. The launch worker and the picker
+// share this table so returning to a family keeps just one copy of its name.
+// We only take the lock when building a stack or a picker sample.
+fn intern(value: &str) -> &'static str {
+    static NAMES: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
+    let mut names = NAMES.lock().expect("font name table");
+    if let Some(&known) = names.get(value) {
+        return known;
+    }
+    let name: &'static str = Box::leak(value.to_owned().into_boxed_str());
+    names.insert(name);
+    name
 }
 
 fn css_family(family: &str) -> String {
@@ -55,6 +68,18 @@ fn bundled(family: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|name| name.eq_ignore_ascii_case(family))
+}
+
+/// Weights for the family actually drawing the grid this launch. The bundled
+/// faces come from rune_theme_opencode::FONTS. Generic families resolve inside Rune.
+pub fn weights(active: Option<&str>) -> &'static [u16] {
+    const STEPS: &[u16] = &[100, 200, 300, 400, 500, 600, 700, 800, 900];
+    match active {
+        None | Some("IBM Plex Mono") => &[400, 500],
+        Some("Inter") => STEPS,
+        Some(SYMBOLS_FAMILY) => &[400],
+        Some(name) => system::weights(name).unwrap_or(STEPS),
+    }
 }
 
 fn add_name(names: &mut Vec<String>, name: &str) {
@@ -152,17 +177,7 @@ pub fn named(family: &str) -> rune::Family {
     if system::uses_system_mono(family) {
         return rune::Family::SystemMono;
     }
-    thread_local! {
-        static NAMES: std::cell::RefCell<std::collections::HashMap<String, &'static str>> =
-            Default::default();
-    }
-    NAMES.with_borrow_mut(|names| {
-        rune::Family::Named(bundled(family).unwrap_or_else(|| {
-            names
-                .entry(family.to_owned())
-                .or_insert_with(|| leak(family.to_owned()))
-        }))
-    })
+    rune::Family::Named(bundled(family).unwrap_or_else(|| intern(family)))
 }
 
 /// What the grid uses when the terminal family is not installed, for Settings.
@@ -258,7 +273,7 @@ pub fn load(terminal_family: &str, fallbacks: &[String]) -> Fonts {
         .join(", ");
     Fonts {
         files: files(),
-        families: (rune_theme_opencode::FAMILIES.0, leak(mono)),
+        families: (rune_theme_opencode::FAMILIES.0, intern(&mono)),
         terminal,
         stand_in,
     }
@@ -397,6 +412,13 @@ mod tests {
         }
         let read = installed(|| unreachable!("started once")).expect("read by now");
         assert!(std::ptr::eq(read, read_installed()));
+    }
+
+    #[test]
+    fn launch_and_live_changes_reuse_the_same_family_stack() {
+        let stack = || load("Inter", &["IBM Plex Mono".into()]).families.1;
+        let launch = std::thread::spawn(stack).join().unwrap();
+        assert!(std::ptr::eq(launch, stack()));
     }
 
     #[test]

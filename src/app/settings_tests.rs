@@ -182,6 +182,8 @@ fn every_page_is_cards_with_a_rule_between_each_pair_of_rows_and_one_trailing_ed
 fn a_picker_opens_over_settings_against_its_control_and_gives_focus_back() {
     for scale in [1., 1.3] {
         let mut rt = settings_at(SettingsSection::Terminal, scale, (1440., 1000.));
+        rt.update(|_, tx| tx.scroll_into_view("terminal-theme"));
+        settle(&mut rt);
         let scroll_before = rect(&rt, "settings-scroll:terminal");
         click(&mut rt, "terminal-theme");
         settle(&mut rt);

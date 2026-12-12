@@ -88,8 +88,9 @@ client, launcher and icons, never the `rex` server.
   separate light and dark choices. Optional terminal themes are declared to the server.
   Installed fonts have a picker and ordered fallbacks, alongside
   bundled IBM Plex Mono and Symbols Nerd Font, font size and live metrics.
-  Advanced font settings offer opt-in **Ligatures** for compatible terminal
-  fonts while Character spacing is zero.
+  Family, size and weight changes apply to all open panes immediately.
+  **Font style** lists the chosen family's weights. Expand **Advanced font
+  settings** for a separate bold weight, kerning and ligatures.
 - **Layout and interface.** Zoom, independent padding, density, pane outline,
   header fading, inactive pane fading, focus follows mouse, tab icon count and
   colour, tab fill, toolbar visibility, optional hiding of toolbar buttons, full

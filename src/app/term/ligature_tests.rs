@@ -110,6 +110,36 @@ fn ligature_runs_stop_at_styles_cursor_selection_and_search_and_restore_the_plai
     assert_eq!(format!("{:?}", rt.instances), original_frame);
 }
 
+#[test]
+fn kerning_alone_stops_at_the_preview_cursor() {
+    fn preview_row(font: &Typography, _: &mut Cx<Typography>) -> El {
+        let sample = preview::Sample {
+            lines: vec![vec![preview::plain("ABCDE")]],
+            cursor: Some(((2, 0), CursorShape::Bar)),
+            ..Default::default()
+        };
+        preview::sample(
+            "sample",
+            &sample,
+            &metrics_for(16., font),
+            &TermColors::default(),
+        )
+    }
+    let mut rt = Runtime::with_text(
+        Typography {
+            kerning: true,
+            ..Default::default()
+        },
+        preview_row,
+        (400., 40.),
+        Env::new(true, 1.),
+        bundled_fonts("IBM Plex Mono"),
+    );
+    rt.frame(1. / 60.);
+    let runs: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert_eq!(runs, ["AB", "C", "DE"]);
+}
+
 struct Grid {
     font: Typography,
     term: Term,
@@ -176,6 +206,32 @@ fn two_row_terminal() -> ghostty_vt::Terminal {
         ..Default::default()
     })
     .unwrap()
+}
+
+#[test]
+fn changing_only_bold_weight_repaints_existing_mixed_text() {
+    let mut terminal = two_row_terminal();
+    terminal.vt_write(b"\x1b[?25lA\x1b[1mB\x1b[0mC");
+    let frame = Renderer::new().unwrap().frame(&terminal).unwrap();
+    // IBM Plex Mono is bundled at both 400 and 500.
+    for ligatures in [false, true] {
+        let mut rt = grid_runtime(frame.clone(), ligatures);
+        rt.update(|s, _| s.font.bold_weight = Some(400));
+        rt.frame(1. / 60.);
+        let original = row_runs(&rt, 0);
+        let original_draw = format!("{:?}", rt.instances);
+
+        rt.update(|s, _| s.font.bold_weight = Some(500));
+        rt.frame(1. / 60.);
+        let changed = row_runs(&rt, 0);
+        assert_ne!(changed.0, original.0, "row cache must follow the bold face");
+        assert_eq!(changed.1.concat(), "ABC");
+        assert_ne!(format!("{:?}", rt.instances), original_draw);
+
+        rt.update(|s, _| s.font.bold_weight = Some(400));
+        rt.frame(1. / 60.);
+        assert_eq!(format!("{:?}", rt.instances), original_draw);
+    }
 }
 
 #[test]
@@ -286,7 +342,7 @@ fn real_ligature_font_shapes_at_exact_cell_advances() {
         let mut ink = Span::new(0, sample.len());
         ink.color = Some(rgb(0xffffff));
         let spans = &[ink];
-        let features = rune::text::lend(&mut fonts, || ligature_span(sample, spans, &m))
+        let features = rune::text::lend(&mut fonts, || shaping_span(sample, spans, &m))
             .expect("the same cell advance with ligatures on");
         let off = fonts.layout_rich(sample, spans, m.style, 1., None);
         let on = fonts.layout_rich_styled(

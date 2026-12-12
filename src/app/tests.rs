@@ -2240,9 +2240,8 @@ fn forms_focus_their_first_field_and_settings_start_on_its_section_list() {
         super::panel::SettingsSection::Terminal
     );
     let font = rt.state.settings.font_size;
-    // Back joins the tab order once the section visit has created history; Font style
-    // is the additional stop between the family picker and size controls.
-    for _ in 0..6 {
+    // Back, Close, family, weight, italic, smaller, larger.
+    for _ in 0..7 {
         press(&mut rt, Key::Tab);
     }
     let path = focused(&rt).expect("a focused control");

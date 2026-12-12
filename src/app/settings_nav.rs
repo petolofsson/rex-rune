@@ -22,7 +22,8 @@ const MARKED_FOR: Duration = Duration::from_millis(2400);
 const HITS: usize = 40;
 const STOPS: usize = 64;
 
-/// One focused subpage; it participates in the same history and automatic row index.
+/// An inline group still has its own search entries and history stop. Back
+/// can then close the group and return the user to the button that opened it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubPage {
     AdvancedFont,
@@ -367,7 +368,11 @@ fn read(s: &Workspace, page: Page) -> Vec<Indexed> {
         return Vec::new();
     }
     PASS.set(Pass::Read(Vec::new(), 0));
-    drop(super::settings_view::body(s, page));
+    // The expanded view includes its parent. Index the extra rows just once.
+    drop(match page {
+        Page::Sub(SubPage::AdvancedFont) => super::font_page::advanced(s),
+        Page::Section(_) => super::settings_view::body(s, page),
+    });
     let Pass::Read(rows, _) = PASS.replace(Pass::Draw(None)) else {
         return Vec::new();
     };
@@ -570,13 +575,33 @@ impl Workspace {
         };
     }
 
-    pub fn open_sub_page(&mut self, sub: SubPage, tx: &mut Tx) {
-        self.navigate(Page::Sub(sub));
-        tx.scroll_to_y(
-            format!("settings-scroll:{}", self.settings_page().key()),
-            0.,
-        );
-        tx.focus("settings-back", tx.focus_visible());
+    /// Keep focus on the disclosure button so a second press can close it.
+    pub fn open_advanced_fonts(&mut self, tx: &mut Tx) {
+        if self.settings_nav.sub == Some(SubPage::AdvancedFont) {
+            self.collapse_advanced_fonts(tx);
+            return;
+        }
+        self.font_catalog();
+        self.navigate(Page::Sub(SubPage::AdvancedFont));
+        tx.focus("open-advanced-font", tx.focus_visible());
+        tx.scroll_center("line-height-larger");
+    }
+
+    fn collapse_advanced_fonts(&mut self, tx: &mut Tx) {
+        let parent = Page::Section(SettingsSection::Terminal);
+        if self
+            .settings_nav
+            .at
+            .checked_sub(1)
+            .and_then(|at| self.settings_nav.stops.get(at))
+            .is_some_and(|stop| stop.page == parent)
+        {
+            self.settings_history(-1, tx);
+        } else {
+            self.navigate(parent);
+            tx.scroll_into_view("open-advanced-font");
+        }
+        tx.focus("open-advanced-font", tx.focus_visible());
     }
 
     /// Whether Back (-1) or Forward (1) has a page to show.
@@ -645,6 +670,12 @@ impl Workspace {
         };
         self.settings_nav.selected = index;
         self.navigate(hit.page);
+        if hit.page == Page::Sub(SubPage::AdvancedFont) {
+            self.font_catalog();
+            if !hit.row {
+                tx.scroll_center("line-height-larger");
+            }
+        }
         let label = if hit.page == Page::Section(SettingsSection::Interface)
             && match_system_control(&hit.label, self.settings.match_system_appearance)
         {
@@ -696,20 +727,7 @@ impl Workspace {
             return true;
         }
         if ev.key == Key::Escape && self.settings_open() && self.settings_nav.sub.is_some() {
-            let parent = Page::Section(SettingsSection::Terminal);
-            if self
-                .settings_nav
-                .at
-                .checked_sub(1)
-                .and_then(|at| self.settings_nav.stops.get(at))
-                .is_some_and(|stop| stop.page == parent)
-            {
-                self.settings_history(-1, tx);
-            } else {
-                self.navigate(parent);
-                tx.scroll_into_view("open-advanced-font");
-            }
-            tx.focus("open-advanced-font", tx.focus_visible());
+            self.collapse_advanced_fonts(tx);
             return true;
         }
         if !ev.mods.alt || ev.mods.ctrl || ev.mods.cmd || ev.mods.shift {

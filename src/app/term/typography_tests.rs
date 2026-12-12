@@ -1,7 +1,10 @@
 //! The cell and the text style under the typography settings: line height, character
 //! spacing, the face ordinary text is drawn in, and whether bold and italic are drawn.
 use super::*;
-use rex_rune::settings::typography::{BoldItalic, FontStyle, SpacingUnit, Typography};
+use rex_rune::settings::{
+    Settings,
+    typography::{BoldItalic, FontStyle, SpacingUnit, Typography},
+};
 use rune::{Cx, Env};
 
 fn font(edit: impl FnOnce(&mut Typography)) -> Typography {
@@ -41,6 +44,28 @@ fn the_default_typography_is_the_cell_it_always_was() {
 }
 
 #[test]
+fn legacy_points_use_the_launch_face_even_before_a_window_opens() {
+    let _scope = rune::text::with_fonts(rune_theme_opencode::FONTS, ("Inter", "Inter"));
+    let fonts = crate::app::fonts::load("IBM Plex Mono", &[]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    std::fs::write(
+        &path,
+        r#"{"terminal":{"font":{"spacing":1,"spacing_unit":"px"}}}"#,
+    )
+    .unwrap();
+    let mut old = Settings::load(&path).unwrap();
+    old.migrate_character_spacing(&path, |font| advance_in_points(font, 15., &fonts));
+    let converted = Settings::load(&path).unwrap().terminal.font;
+    assert_eq!(
+        (converted.spacing, converted.spacing_unit),
+        (11, SpacingUnit::Percent)
+    );
+    old.migrate_character_spacing(&path, |font| advance_in_points(font, 30., &fonts));
+    assert_eq!(old.terminal.font.spacing, 11);
+}
+
+#[test]
 fn line_height_scales_the_rows_and_keeps_the_text_in_the_middle_of_them() {
     let _fonts = rune::text::with_fonts(rune_theme_opencode::FONTS, ("Inter", "Inter"));
     let (plain, tall, short, most) = (
@@ -49,15 +74,14 @@ fn line_height_scales_the_rows_and_keeps_the_text_in_the_middle_of_them() {
         metrics_for(15., &font(|f| f.line_height = -20)),
         metrics_for(15., &font(|f| f.line_height = 5000)),
     );
-    // 15 pt gives 21 pt rows; a fifth more is 25.2, in whole points.
-    assert_eq!((plain.cell.1, tall.cell.1), (21., 26.));
-    assert_eq!(tall.cell.0, plain.cell.0, "columns are as wide as before");
-    assert_eq!(tall.style.line_height, 26.);
-    // The text's own line box sits 2 pt down the row (half of the 5 pt added, in whole
-    // points), which is where underlines and overlines are drawn from.
-    assert_eq!(tall.leading, 2.);
-    assert_eq!(short.cell.1, 17.);
-    assert_eq!(short.leading, -2.);
+    // A 21-pixel row grows by 4.2 pixels and the same amount of leading goes on each side.
+    assert_eq!(plain.cell.1, 21.);
+    assert!((tall.cell.1 - 25.2).abs() < 1e-4);
+    assert_eq!(tall.cell.0, plain.cell.0);
+    assert_eq!(tall.style.line_height, tall.cell.1);
+    assert!((tall.leading - 2.1).abs() < 1e-4);
+    assert!((short.cell.1 - 16.8).abs() < 1e-4);
+    assert!((short.leading + 2.1).abs() < 1e-4);
     // A value past the range, which a file can't be kept from holding, is read within it.
     assert_eq!(most.cell.1, 42.);
 }
@@ -70,19 +94,11 @@ fn character_spacing_widens_the_cell_and_the_text_runs_alike() {
     let plain = metrics_for(15., &Typography::default());
     let wide = metrics_for(15., &font(|f| f.spacing = 2));
     let tight = metrics_for(15., &font(|f| f.spacing = -1));
-    let tenth = metrics_for(
-        15.,
-        &font(|f| {
-            f.spacing = 10;
-            f.spacing_unit = SpacingUnit::Percent;
-        }),
-    );
+    let tenth = metrics_for(15., &font(|f| f.spacing = 10));
     let runs = RUNS.map(|(text, _)| rune::text::advance(text, wide.style));
-    // Absolute spacing is in points, converted to pixels like the font size.
-    let pt_to_px = crate::app::platform::fonts::PT_TO_PX;
-    assert!((wide.cell.0 - plain.cell.0 - 2. * pt_to_px).abs() < 1e-4);
+    assert!((wide.cell.0 - plain.cell.0 * 1.02).abs() < 1e-4);
     assert_eq!(wide.cell.1, plain.cell.1, "rows are as tall as before");
-    assert_eq!(wide.inset, pt_to_px, "half before the glyph, half after");
+    assert!((wide.inset - plain.cell.0 * 0.01).abs() < 1e-4);
     // A run of characters advances exactly one cell each, so one text element can hold a
     // whole row and its last character is still in its own cell.
     for ((text, cells), run) in RUNS.into_iter().zip(runs) {
@@ -92,8 +108,8 @@ fn character_spacing_widens_the_cell_and_the_text_runs_alike() {
             wide.cell.0
         );
     }
-    assert!((tight.cell.0 - plain.cell.0 + pt_to_px).abs() < 1e-4);
-    assert_eq!(tight.inset, -0.5 * pt_to_px);
+    assert!((tight.cell.0 - plain.cell.0 * 0.99).abs() < 1e-4);
+    assert!((tight.inset + plain.cell.0 * 0.005).abs() < 1e-4);
     // In percent, of the font's own character width.
     assert!((tenth.cell.0 - plain.cell.0 * 1.1).abs() < 1e-3);
     // The memoized rows and the fit cache follow the spacing: the style differs.
@@ -140,6 +156,23 @@ fn the_font_style_is_the_face_of_ordinary_text_and_bold_and_italic_can_be_left_u
             }
         }
     }
+}
+
+#[test]
+fn custom_weights_follow_font_style_and_bold_suppression() {
+    let mut font = font(|f| {
+        f.normal_weight = Some(300);
+        f.bold_weight = Some(600);
+        f.style = FontStyle::Italic;
+    });
+    let m = metrics_for(15., &font);
+    assert_eq!((m.style.weight, m.style.italic), (300., true));
+    assert_eq!(face(&m, true, false).weight, 600.);
+    font.bold_italic = BoldItalic::Neither;
+    assert_eq!(face(&metrics_for(15., &font), true, false).weight, 300.);
+    font.style = FontStyle::BoldItalic;
+    let base = metrics_for(15., &font).style;
+    assert_eq!((base.weight, base.italic), (600., true));
 }
 
 struct Rows {
@@ -201,7 +234,6 @@ fn adjusted_full_blocks_have_no_seams_at_fractional_display_scales() {
         &font(|f| {
             f.line_height = 20;
             f.spacing = 20;
-            f.spacing_unit = SpacingUnit::Percent;
         }),
     );
     for px in [1., 1.25, 1.5, 2.] {
@@ -244,18 +276,18 @@ fn box_lines_and_blocks_fill_a_taller_and_wider_cell_edge_to_edge() {
 
 fn assert_sprite_edges(m: Metrics) {
     let ch = m.cell.1 * m.px;
-    assert_eq!(ch, 52.);
+    assert!((ch - 50.4).abs() < 1e-4);
     let edge = |column: f32| (column * m.cell.0 * m.px).round();
     let rects = drawn("██──│", m);
     // Full blocks: each is its whole cell, so two columns and two rows of them are one
     // rectangle with no seam, however wide and tall the settings make the cell.
-    let mut blocks: Vec<_> = rects.iter().filter(|r| r[3] == ch).collect();
+    let mut blocks: Vec<_> = rects.iter().filter(|r| (r[3] - ch).abs() < 1.).collect();
     blocks.sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
     assert_eq!(blocks.len(), 4, "{rects:?}");
     for (block, (col, row)) in blocks.iter().zip([(0., 0.), (1., 0.), (0., 1.), (1., 1.)]) {
         assert_eq!(
             (block[0], block[0] + block[2], block[1]),
-            (edge(col), edge(col + 1.), row * ch),
+            (edge(col), edge(col + 1.), (row * ch).round()),
             "{block:?} fills its cell"
         );
     }
@@ -287,7 +319,7 @@ fn assert_sprite_edges(m: Metrics) {
         assert!(line[1] <= reach, "a gap before {line:?} in {lines:?}");
         reach = f32::max(reach, line[1] + line[3]);
     }
-    assert_eq!((lines[0][1], reach), (0., 2. * ch), "{lines:?}");
+    assert_eq!((lines[0][1], reach), (0., (2. * ch).round()), "{lines:?}");
 }
 
 #[test]
@@ -311,10 +343,9 @@ fn an_underline_stays_with_its_text_in_a_taller_row() {
     };
     let (plain, row) = underline(&Typography::default());
     let (tall, tall_row) = underline(&font(|f| f.line_height = 40));
-    // 21 pt rows become 30 pt: the text moves down half of the 9 pt added, and its
-    // underline with it (on a whole point) instead of dropping to the foot of the row.
-    assert_eq!((row, tall_row), (21., 30.));
-    assert!((tall - plain - 4.5).abs() <= 0.5, "{plain} then {tall}");
+    assert_eq!(row, 21.);
+    assert!((tall_row - 29.4).abs() < 1e-4);
+    assert!((tall - plain - 4.2).abs() < 1e-4, "{plain} then {tall}");
     assert!(tall < tall_row - 4., "not at the row's foot: {tall}");
 }
 
@@ -420,19 +451,13 @@ fn blank_cell() -> Cell {
 
 // Plex has the check mark. Symbols Nerd Font supplies the two-cell trigram
 // and Inter the one-cell star, so this needs no system CJK font.
-fn fallback_row(
-    cells: &[Cell],
-    spacing: i16,
-    unit: SpacingUnit,
-    scale: f32,
-) -> rune::Runtime<Rows> {
+fn fallback_row(cells: &[Cell], spacing: i16, scale: f32) -> rune::Runtime<Rows> {
     let fonts = crate::app::fonts::load("IBM Plex Mono", &["Inter".into()]);
     let _fonts = rune::text::with_fonts(fonts.files, fonts.families);
     let mut metrics = metrics_for(
         15.,
         &font(|f| {
             f.spacing = spacing;
-            f.spacing_unit = unit;
         }),
     );
     metrics.px = scale;
@@ -471,8 +496,8 @@ fn fallback_glyphs_stay_centred_in_their_columns_with_spacing() {
 
     // Measure from the centre of each glyph's columns to cancel its own side bearing.
     let scale = 3.;
-    let offsets = |spacing, unit| {
-        let rt = fallback_row(&cells, spacing, unit, scale);
+    let offsets = |spacing| {
+        let rt = fallback_row(&cells, spacing, scale);
         let metrics = rt.state.metrics;
         let mut drawn = rt
             .instances
@@ -483,18 +508,12 @@ fn fallback_glyphs_stay_centred_in_their_columns_with_spacing() {
         assert!(drawn.next().is_none());
         xs
     };
-    let plain = offsets(0, SpacingUnit::Px);
-    for (spacing, unit) in [
-        (2, SpacingUnit::Px),
-        (-1, SpacingUnit::Px),
-        (20, SpacingUnit::Percent),
-        (-15, SpacingUnit::Percent),
-    ] {
-        for (((ch, _), x), expected) in glyphs.into_iter().zip(offsets(spacing, unit)).zip(plain) {
+    let plain = offsets(0);
+    for spacing in [1, -1, 20, -15] {
+        for (((ch, _), x), expected) in glyphs.into_iter().zip(offsets(spacing)).zip(plain) {
             assert!(
                 (x - expected).abs() <= 1.,
-                "{ch} at {spacing}{} shifted by {} device pixels",
-                unit.suffix(),
+                "{ch} at {spacing}% shifted by {} device pixels",
                 x - expected
             );
         }
@@ -517,14 +536,9 @@ fn spaced_strikes_meet_at_the_edges_of_wide_and_narrow_cells() {
         cells[col].style.strikethrough = true;
     }
     cells[3].spacer_tail = true;
-    for (spacing, unit) in [
-        (2, SpacingUnit::Px),
-        (-1, SpacingUnit::Px),
-        (20, SpacingUnit::Percent),
-        (-15, SpacingUnit::Percent),
-    ] {
+    for spacing in [1, -1, 20, -15] {
         for scale in [3., 1.] {
-            let rt = fallback_row(&cells, spacing, unit, scale);
+            let rt = fallback_row(&cells, spacing, scale);
             let strikes: Vec<_> = rt
                 .instances
                 .iter()
@@ -535,15 +549,11 @@ fn spaced_strikes_meet_at_the_edges_of_wide_and_narrow_cells() {
             for pair in strikes.windows(2) {
                 let [x, y, w, h] = pair[0];
                 let [next, top, _, height] = pair[1];
-                assert_eq!(
-                    [y, h],
-                    [top, height],
-                    "{spacing} {unit:?} at {scale}×: {strikes:?}"
-                );
+                assert_eq!([y, h], [top, height], "{spacing}% at {scale}×: {strikes:?}");
                 // Rune snaps origins to 1/64 device pixel but keeps fractional advances.
                 assert!(
                     (x + w - next).abs() < 1. / 64.,
-                    "{spacing} {unit:?} at {scale}×: {strikes:?}"
+                    "{spacing}% at {scale}×: {strikes:?}"
                 );
             }
         }

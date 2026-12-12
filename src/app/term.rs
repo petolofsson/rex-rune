@@ -14,7 +14,7 @@ use rex_rune::{
     links::Link,
     settings::{
         terminal::{LocalEcho, SelectionColor, TerminalConfig},
-        typography::{SpacingUnit, Typography},
+        typography::Typography,
     },
     terminal::{
         Cell, CopyModeOp, CopyYank, CursorShape, Frame, SelectionUnit,
@@ -199,15 +199,25 @@ pub struct Metrics {
     /// Whether the bold and the italic attributes programs set are drawn (Settings →
     /// Terminal → Advanced font settings → Render bold and italic).
     pub bold: bool,
+    /// Weight for program bold. The base weight lives in the row's text style.
+    pub bold_weight: u16,
     pub italic: bool,
     pub ligatures: bool,
+    pub kerning: bool,
     /// How far right of its cell's edge a glyph starts: half the character spacing, so the
     /// space added to a cell is shared between its two sides.
     pub inset: f32,
-    /// How far the text's own line box is in from the top and the bottom of its row: half
-    /// of what the line height setting adds, in whole points. Underlines and overlines stay
-    /// with the text by it.
+    /// Half the row height adjustment on each side keeps underlines and overlines
+    /// aligned with the text, even when the adjustment is less than a pixel.
     pub leading: f32,
+}
+
+impl Metrics {
+    /// Both features can change neighbouring glyphs, so both need the same
+    /// boundaries at the cursor, selection, links, search hits and local echo.
+    pub(super) fn shaping(&self) -> bool {
+        self.ligatures || self.kerning
+    }
 }
 
 const FEATURES: &str = "'liga' 0, 'calt' 0, 'clig' 0, 'kern' 0";
@@ -223,29 +233,41 @@ pub fn metrics(size: f32) -> Metrics {
     )
 }
 
+#[cfg(test)]
+pub fn metrics_for(size: f32, font: &Typography) -> Metrics {
+    metrics_for_family(size, font, rune::Family::Mono)
+}
+
+/// Measure the launch font before the first window opens. Use the same face
+/// and size as the grid, with tracking removed so it cannot affect the conversion.
+pub(super) fn advance_in_points(font: &Typography, size: f32, fonts: &super::fonts::Fonts) -> f32 {
+    let _scope = rune::text::with_fonts(fonts.files, fonts.families);
+    let unspaced = Typography {
+        spacing: 0,
+        ..font.clone()
+    };
+    let scale = super::platform::fonts::PT_TO_PX;
+    let metrics = metrics_for_family(size * scale, &unspaced, rune::Family::Mono);
+    metrics.cell.0 / scale
+}
+
 /// The cell and text style at `size` under `font`. The cell is the primary face's advance
 /// plus the character spacing, by the row height the size gives scaled by the line height
 /// setting; sprites and decorations are drawn from the cell, so they follow both.
-pub fn metrics_for(size: f32, font: &Typography) -> Metrics {
+pub fn metrics_for_family(size: f32, font: &Typography, family: rune::Family) -> Metrics {
     let natural = (size * 1.4).ceil();
-    let height = (natural * font.line_scale()).ceil().max(1.);
-    let mut base = TextStyle::new(size, if font.style.bold() { 700. } else { 400. })
+    // Keep fractional rows so each 1% step moves the grid, even at small font sizes.
+    let height = (natural * font.line_scale()).max(1.);
+    let weight = font.normal_weight();
+    let mut base = TextStyle::new(size, f32::from(weight))
         .lh(height)
         .features(FEATURES);
     if font.style.italic() {
         base = base.italic();
     }
-    // The mono slot keeps the primary face first and supplies missing glyphs from fallbacks.
-    let style = base.mono();
+    let style = base.family(family);
     let advance = rune::text::advance("M", style).max(1.);
-    // Absolute spacing is counted in points like the font size, so it converts with it;
-    // percent spacing is a share of the advance, already in pixels. Never so tight that
-    // a cell vanishes.
-    let spacing = match font.spacing_unit {
-        SpacingUnit::Px => font.spacing_points(advance) * super::platform::fonts::PT_TO_PX,
-        SpacingUnit::Percent => font.spacing_points(advance),
-    }
-    .max(1. - advance);
+    let spacing = (advance * f32::from(font.spacing()) / 100.).max(1. - advance);
     Metrics {
         cell: (advance + spacing, height),
         style: if spacing == 0. {
@@ -255,10 +277,12 @@ pub fn metrics_for(size: f32, font: &Typography) -> Metrics {
         },
         px: 1.,
         bold: font.bold_italic.bold(),
+        bold_weight: font.bold_weight(),
         italic: font.bold_italic.italic(),
         ligatures: font.ligatures_effective(),
+        kerning: font.kerning_effective(),
         inset: spacing / 2.,
-        leading: ((height - natural) / 2.).floor(),
+        leading: (height - natural) / 2.,
     }
 }
 
@@ -1205,8 +1229,8 @@ fn glyph_run(content: String, style: RunStyle, x: f32, y: f32, wide: bool, m: &M
     e.nowrap().font(font).color(color).absolute(x + m.inset, y)
 }
 
-/// (ASCII character, bold, italic, grid style, cell width, fonts) → advances one cell.
-type FitCache = std::collections::HashMap<(char, bool, bool, u64, u32, u64), bool>;
+/// (ASCII character, effective face, cell width, fonts) → advances one cell.
+type FitCache = std::collections::HashMap<(char, u64, u32, u64), bool>;
 
 thread_local! {
     /// Even ASCII needs a width check: the grid can be set in a proportional font.
@@ -1217,7 +1241,7 @@ thread_local! {
 fn face(m: &Metrics, bold: bool, italic: bool) -> TextStyle {
     let mut font = m.style;
     if bold && m.bold {
-        font.weight = 700.;
+        font.weight = f32::from(m.bold_weight);
     }
     if italic && m.italic {
         font = font.italic();
@@ -1226,10 +1250,12 @@ fn face(m: &Metrics, bold: bool, italic: bool) -> TextStyle {
 }
 
 fn fits_cell(ch: char, bold: bool, italic: bool, m: &Metrics) -> bool {
-    let (bold, italic) = (bold && m.bold, italic && m.italic);
+    // A weight can change while the family and cell width stay the same. Cache
+    // the actual face here so a new bold weight gets its own width check.
+    let font = face(m, bold, italic);
     let fits = || {
         let mut utf8 = [0; 4];
-        let advance = rune::text::advance(ch.encode_utf8(&mut utf8), face(m, bold, italic));
+        let advance = rune::text::advance(ch.encode_utf8(&mut utf8), font);
         (advance - m.cell.0).abs() < 0.01
     };
     // Fallback arrival clears Rune's row memos but doesn't advance font_epoch().
@@ -1239,11 +1265,9 @@ fn fits_cell(ch: char, bold: bool, italic: bool, m: &Metrics) -> bool {
         return m.inset == 0. && fits();
     }
     let mut style = DefaultHasher::new();
-    m.style.hash(&mut style);
+    font.hash(&mut style);
     let key = (
         ch,
-        bold,
-        italic,
         style.finish(),
         m.cell.0.to_bits(),
         rune::text::font_epoch(),
@@ -1255,7 +1279,8 @@ fn fits_cell(ch: char, bold: bool, italic: bool, m: &Metrics) -> bool {
 /// per style change, so colours and weights never add elements.
 struct Segment {
     col: usize,
-    ligate: bool,
+    shape: bool,
+    bold_weight: u16,
     text: String,
     spans: Vec<Span>,
     strikes: Vec<(usize, usize, u32)>,
@@ -1264,10 +1289,11 @@ struct Segment {
 }
 
 impl Segment {
-    fn new(col: usize, ligate: bool) -> Self {
+    fn new(col: usize, shape: bool, bold_weight: u16) -> Self {
         Self {
             col,
-            ligate,
+            shape,
+            bold_weight,
             text: String::new(),
             spans: Vec::new(),
             strikes: Vec::new(),
@@ -1283,7 +1309,7 @@ impl Segment {
                 let mut span = Span::new(self.start, end);
                 span.color = Some(color);
                 if style.bold {
-                    span.weight = Some(700.);
+                    span.weight = Some(f32::from(self.bold_weight));
                 }
                 span.italic = style.italic;
                 self.spans.push(span);
@@ -1319,14 +1345,14 @@ impl Segment {
         if self.text.trim().is_empty() && self.strikes.is_empty() {
             return None;
         }
-        let feature_span = if self.ligate
+        let feature_span = if self.shape
             && self.text.len() > 1
             && style.is_some_and(|s| {
                 let font = face(m, s.bold, s.italic);
                 rune::text::ascii_metrics(font)
                     .is_some_and(|(_, width, fixed)| fixed && (width - m.cell.0).abs() < 0.01)
             }) {
-            ligature_span(&self.text, &self.spans, m)
+            shaping_span(&self.text, &self.spans, m)
         } else {
             None
         };
@@ -1345,21 +1371,32 @@ impl Segment {
     }
 }
 
-/// Rune's mono style disables ligatures at element level. An explicit range overrides
-/// those three features, keeping kern off. Leave the run plain if the font changes its width.
-fn ligature_span(text: &str, spans: &[Span], m: &Metrics) -> Option<rune::SpanStyle> {
-    let features = rune::SpanStyle::new(0, text.len()).features(LIGATURE_FEATURES);
+/// Enable shaping only on runs that retain the terminal's grid width. If kerning
+/// widens or narrows the run, try the requested ligatures on their own.
+fn shaping_span(text: &str, spans: &[Span], m: &Metrics) -> Option<rune::SpanStyle> {
     let (_, plain) = rune::text::content_widths(text, spans, m.style);
-    let (_, advance) = rune::text::content_widths_styled(
-        text,
-        spans,
-        std::slice::from_ref(&features),
-        m.style,
-        rune::text::RichLayoutOptions::default(),
-    );
-    // Both layouts sum actual glyph advances. Multiplying a single cell advance does
-    // not accumulate the rounding error of a long run of those advances.
-    ((advance - plain).abs() <= plain * (8. * f32::EPSILON)).then_some(features)
+    let try_features = |kern: bool| {
+        let ligatures = LIGATURE_FEATURES.into_iter().filter(|_| m.ligatures);
+        let features = rune::SpanStyle::new(0, text.len())
+            .features(ligatures.chain(kern.then_some((*b"kern", 1))));
+        let (_, advance) = rune::text::content_widths_styled(
+            text,
+            spans,
+            std::slice::from_ref(&features),
+            m.style,
+            rune::text::RichLayoutOptions::default(),
+        );
+        // Both measurements sum the same run of glyphs. Allow for floating-point
+        // rounding over a long line, but never let shaping move the next cell.
+        ((advance - plain).abs() <= plain * (8. * f32::EPSILON)).then_some(features)
+    };
+    try_features(m.kerning).or_else(|| {
+        if m.kerning && m.ligatures {
+            try_features(false)
+        } else {
+            None
+        }
+    })
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq)]
@@ -1383,7 +1420,7 @@ struct Marks<'a> {
 }
 
 impl Marks<'_> {
-    fn unligated_at(&self, col: usize) -> bool {
+    fn blocks_shaping_at(&self, col: usize) -> bool {
         self.cursor == Some(col)
             || self.echo_from.is_some_and(|start| col >= start)
             || self.selection.is_some_and(|(a, b)| (a..=b).contains(&col))
@@ -1598,7 +1635,7 @@ fn row_pass(
     let mut segment: Option<Segment> = None;
     for (col, cell) in cells.iter().enumerate() {
         if cell.spacer_tail || cell.text.starts_with('\u{10eeee}') {
-            if m.ligatures
+            if m.shaping()
                 && let Some(done) = segment.take().and_then(|s| s.finish(m))
             {
                 row = row.child(done);
@@ -1624,15 +1661,15 @@ fn row_pass(
         }
         let fits = !wide && single.is_some_and(|c| fits_cell(c, style.bold, style.italic, m));
         if fits {
-            let ligate = m.ligatures
+            let shape = m.shaping()
                 && text
                     .as_bytes()
                     .first()
                     .is_some_and(|b| (b' '..=b'~').contains(b))
-                && !marks.unligated_at(col);
-            if m.ligatures
+                && !marks.blocks_shaping_at(col);
+            if m.shaping()
                 && segment.as_ref().is_some_and(|s| {
-                    s.ligate != ligate
+                    s.shape != shape
                         || s.style != Some(style)
                         || cell.breaks_ligature_after(&cells[col - 1])
                 })
@@ -1644,7 +1681,7 @@ fn row_pass(
                 continue;
             }
             segment
-                .get_or_insert_with(|| Segment::new(col, ligate))
+                .get_or_insert_with(|| Segment::new(col, shape, m.bold_weight))
                 .push(text, style);
         } else {
             if let Some(done) = segment.take().and_then(|s| s.finish(m)) {
@@ -1986,6 +2023,7 @@ pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook) -> El {
             let selected = selected_on(y);
             let m = &Metrics {
                 ligatures: m.ligatures && pass != RowPass::Background,
+                kerning: m.kerning && pass != RowPass::Background,
                 ..*m
             };
             let marks = Marks {
@@ -2003,18 +2041,18 @@ pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook) -> El {
                     .map(|search| search.on_row(y))
                     .unwrap_or_default(),
                 cursor: visible_cursor
-                    .filter(|&(_, row)| m.ligatures && usize::from(row) == y)
+                    .filter(|&(_, row)| m.shaping() && usize::from(row) == y)
                     .map(|(col, _)| usize::from(col)),
                 // Predicted input replaces cells from here on. A ligature to its
                 // left must not extend underneath the independent echo overlay.
                 echo_from: echo_overlay
                     .as_ref()
-                    .filter(|echo| m.ligatures && usize::from(echo.row) == y)
+                    .filter(|echo| m.shaping() && usize::from(echo.row) == y)
                     .map(|echo| usize::from(echo.start_col)),
             };
             let mut h = DefaultHasher::new();
             frame.row_hashes[y].hash(&mut h);
-            if m.ligatures {
+            if m.shaping() {
                 // Only the boundary affects shaping, not the destination of a whole link.
                 for pair in cells.windows(2) {
                     pair[1].breaks_ligature_after(&pair[0]).hash(&mut h);
@@ -2030,8 +2068,10 @@ pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook) -> El {
                 m.style,
                 (
                     m.bold,
+                    m.bold_weight,
                     m.italic,
                     m.ligatures,
+                    m.kerning,
                     m.inset.to_bits(),
                     m.leading.to_bits(),
                 ),
@@ -2136,6 +2176,7 @@ pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook) -> El {
             &Marks::default(),
             &Metrics {
                 ligatures: false,
+                kerning: false,
                 ..*m
             },
             RowPass::All,

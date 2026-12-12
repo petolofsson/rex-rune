@@ -399,13 +399,13 @@ fn history_button(s: &Workspace, direction: isize) -> El {
 /// The current section's title.
 fn title(page: super::settings_nav::Page) -> El {
     row().grow(1.).min_w(0.).child(
-        text(page.title())
+        text(page.section().title())
             .key("settings-title")
             .font(strong(17.))
             .color(rgb(ink()))
             .truncate()
             .shrink()
-            .help_when_truncated(page.title()),
+            .help_when_truncated(page.section().title()),
     )
 }
 

@@ -56,6 +56,14 @@ pub fn resolve(name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// Static faces and the weight ranges of variable fonts from the same registry as the picker.
+pub fn weights(name: &str) -> Option<&'static [u16]> {
+    rune::text::installed_families()
+        .iter()
+        .find(|family| family.name().eq_ignore_ascii_case(name))
+        .map(|family| family.weights())
+}
+
 pub fn installed() -> impl Iterator<Item = (&'static str, bool)> {
     rune::text::installed_families()
         .iter()
@@ -112,6 +120,8 @@ mod tests {
                 "prepend_first must not hide an explicitly requested installed family"
             );
             assert!(installed().any(|entry| entry == ("IBM Plex Mono", true)));
+            assert_eq!(weights("ibm plex mono"), Some([400].as_slice()));
+            assert_eq!(weights("Inter"), Some([500].as_slice()));
             return;
         }
 

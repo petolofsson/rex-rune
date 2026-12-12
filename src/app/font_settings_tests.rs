@@ -272,7 +272,7 @@ fn the_font_picker_opens_under_its_button_on_monospaced_with_the_font_in_use_sel
 }
 
 #[test]
-fn choosing_a_font_saves_it_for_the_next_launch_and_asks_no_server() {
+fn choosing_a_font_applies_and_saves_it_locally() {
     let mut ws = workspace_hosts(2);
     let requests = capture_host(&mut ws, 0);
     ws.perform(Intent::Settings, &mut rune::Tx::default());
@@ -296,19 +296,9 @@ fn choosing_a_font_saves_it_for_the_next_launch_and_asks_no_server() {
         element(&rt, "font-name").text.as_deref(),
         Some("Hack Nerd Font Mono")
     );
-    // The row's helper is one short sentence; what is drawn until then is the footnote's.
-    assert!(shown(&rt, "Applies when you reopen the client."));
-    assert_eq!(
-        element(&rt, "font-drawn").text.as_deref(),
-        Some(
-            "Hack Nerd Font Mono is saved and applies when you reopen the client. Until then terminals use IBM Plex Mono (bundled)."
-        )
-    );
-    let notices: Vec<_> = rt.state.notices.iter().map(|n| n.text.as_str()).collect();
-    assert_eq!(
-        notices,
-        ["Hack Nerd Font Mono saved. Reopen the client to use it."]
-    );
+    assert!(shown(&rt, "Applies to all open panes."));
+    assert_eq!(rt.state.fonts.requested, "Hack Nerd Font Mono");
+    assert!(rt.state.notices.is_empty());
     let saved = Settings::load(&rt.state.settings_path).unwrap();
     assert_eq!(saved.font_family, "Hack Nerd Font Mono");
     assert!(saved.font_fallbacks.is_empty());
@@ -318,12 +308,12 @@ fn choosing_a_font_saves_it_for_the_next_launch_and_asks_no_server() {
     assert_eq!(rt.state.panel.as_ref().unwrap().selected, 1);
     press(&mut rt, Key::Enter);
     settle(&mut rt);
-    assert_eq!(rt.state.notices.len(), 1);
-    // Back to the family this launch started with: nothing is pending, so no notice.
+    assert!(rt.state.notices.is_empty());
+    // Switch back without a restart notice.
     tap(&mut rt, "font-choose");
     choose_family(&mut rt, "JetBrainsMono Nerd Font");
     assert_eq!(rt.state.settings.font_family, "JetBrainsMono Nerd Font");
-    assert_eq!(rt.state.notices.len(), 1);
+    assert!(rt.state.notices.is_empty());
     assert!(
         requests.try_iter().next().is_none(),
         "font preferences are entirely local"
@@ -421,33 +411,38 @@ fn a_long_list_builds_only_the_rows_near_the_window_and_reveals_the_font_in_use(
 }
 
 #[test]
-fn advanced_font_settings_is_a_page_of_terminal_that_back_and_escape_leave() {
+fn advanced_font_settings_expands_inline_and_collapses_with_back_or_escape() {
     let mut rt = settings_on(TERMINAL, |_| {});
     let selected = |rt: &Runtime<Workspace>| element(rt, "settings-section:terminal").fill.a > 0.;
+    let expanded = |rt: &Runtime<Workspace>| element(rt, "open-advanced-font").expanded;
     assert!(selected(&rt));
+    assert_eq!(expanded(&rt), Some(false));
     tap(&mut rt, "open-advanced-font");
+    assert_eq!(expanded(&rt), Some(true));
     assert_eq!(rt.state.settings_page(), ADVANCED);
     assert!(shown(&rt, "Advanced font settings"));
     assert!(selected(&rt), "Terminal stays selected in the section list");
     for key in [
         "settings-back",
-        "advanced-font-preview",
+        "typography-preview",
+        "font-style",
+        "bold-weight",
         "line-height-larger",
         "char-spacing-larger",
-        "char-spacing-unit",
         "bold-italic",
         "fallback-add",
     ] {
         assert!(has(&rt, key), "{key} is on the page");
     }
     assert!(
-        !has(&rt, "font-choose"),
-        "the Terminal page is not under it"
+        has(&rt, "font-choose") && has(&rt, "kerning"),
+        "advanced controls share the page with the primary font picker"
     );
 
     // Escape goes back to Terminal, Settings still open, the keyboard on the row.
     press(&mut rt, Key::Escape);
     settle(&mut rt);
+    assert_eq!(expanded(&rt), Some(false));
     assert!(on_settings(&rt));
     assert_eq!(rt.state.settings_page(), TERMINAL_PAGE);
     assert!(
@@ -459,9 +454,9 @@ fn advanced_font_settings_is_a_page_of_terminal_that_back_and_escape_leave() {
     press(&mut rt, Key::Enter);
     settle(&mut rt);
     assert_eq!(rt.state.settings_page(), ADVANCED);
-    // The row went with its page: the keyboard is on Back, which Return presses.
+    // The row keeps focus so Return collapses it.
     assert!(
-        focused(&rt).is_some_and(|path| path.contains("settings-back")),
+        focused(&rt).is_some_and(|path| path.contains("open-advanced-font")),
         "{:?}",
         focused(&rt)
     );
@@ -501,6 +496,52 @@ fn resizes(sent: &flume::Receiver<HostCommand>) -> Vec<(u16, u16, u16, u16)> {
 }
 
 #[test]
+fn picking_a_family_and_changing_points_resizes_the_open_pane_and_persists() {
+    let _families = rune::text::with_fonts(rune_theme_opencode::FONTS, ("Inter", "Inter"));
+    let (mut ws, _host) = tabbed_workspace("single");
+    let (sender, sent) = flume::unbounded();
+    framed_terminal(&mut ws, "block:a", &sender, b"$ ");
+    for term in ws.terminals.values_mut() {
+        term.connection.model.lock().unwrap().owner = true;
+    }
+    // A launch override can be replaced by explicitly picking the saved family.
+    ws.settings.font_family = "IBM Plex Mono".into();
+    ws.fonts.requested = "Inter".into();
+    ws.apply_font_family();
+    ws.perform(Intent::Settings, &mut rune::Tx::default());
+    ws.open_section(SettingsSection::Terminal);
+    let mut rt = runtime_at(ws, (1440., 1000.));
+    settle(&mut rt);
+    let initial = rt.state.metrics();
+    let size = rt.state.settings.font_size;
+    let original = resizes(&sent).pop().unwrap();
+    tap(&mut rt, "font-choose");
+    choose_family(&mut rt, "IBM Plex Mono");
+    let plex = rt.state.metrics();
+    assert_eq!(rt.state.fonts.terminal, Some("IBM Plex Mono"));
+    assert_eq!(rt.state.fonts.weights, [400, 500]);
+    assert_ne!(plex.style.family, initial.style.family);
+    assert_ne!(plex.cell.0, initial.cell.0);
+    let resized = resizes(&sent).pop().unwrap();
+    assert_ne!(resized.0, original.0);
+    assert_eq!(resized.1, original.1);
+    tap(&mut rt, "font-larger");
+    let bigger = resizes(&sent).pop().unwrap();
+    assert!(bigger.0 < resized.0 && bigger.1 < resized.1);
+    let saved = Settings::load(&rt.state.settings_path).unwrap();
+    assert_eq!(saved.font_family, "IBM Plex Mono");
+    assert_eq!(saved.font_size, size + 1.);
+    tap(&mut rt, "font-smaller");
+    assert_eq!(resizes(&sent).pop(), Some(resized));
+    tap(&mut rt, "font-choose");
+    press(&mut rt, Key::Tab);
+    settle(&mut rt);
+    choose_family(&mut rt, "Inter");
+    assert_eq!(rt.state.fonts.weights.len(), 9);
+    assert_eq!(resizes(&sent).pop(), Some(original));
+}
+
+#[test]
 fn line_height_and_character_spacing_change_the_rows_and_columns_a_server_is_told() {
     let _families = rune::text::with_families("Inter", "Inter");
     let (mut ws, _host) = tabbed_workspace("single");
@@ -532,27 +573,29 @@ fn line_height_and_character_spacing_change_the_rows_and_columns_a_server_is_tol
     assert_eq!(plain.3, natural as u16);
     assert_eq!(plain, expected_resize(rt.state.metrics().cell));
 
-    // +20%: four steps of the stepper.
-    for _ in 0..4 {
+    // Each 1% step moves the grid by a fraction of a pixel.
+    for n in 1..=4 {
         tap(&mut rt, "line-height-larger");
+        assert_eq!(rt.state.settings.terminal.font.line_height, n);
+        assert!((rt.state.metrics().cell.1 - natural * (1. + f32::from(n) / 100.)).abs() < 1e-4);
     }
-    assert_eq!(rt.state.settings.terminal.font.line_height, 20);
-    let tall_height = (natural * 1.2).ceil();
+    let tall_height = natural * 1.04;
     assert_eq!(rt.state.metrics().cell.1, tall_height);
     let told = resizes(&sent);
     assert_eq!(told.len(), 4, "one size for each step: {told:?}");
     let tall = told[3];
     assert_eq!(
-        tall.3, tall_height as u16,
+        tall.3,
+        tall_height.ceil() as u16,
         "the cell's new height in points"
     );
     assert_eq!(tall, expected_resize(rt.state.metrics().cell));
     assert!(tall.1 < plain.1, "fewer rows: {plain:?} then {tall:?}");
     // The preview's three lines are three of the new rows.
-    let sample = rect(&rt, "advanced-font-preview-sample");
+    let sample = rect(&rt, "typography-preview-sample");
     assert!((sample[3] - 3. * tall_height).abs() < 0.5, "{sample:?}");
 
-    // Two points of character spacing: wider cells, so fewer columns, and the same rows.
+    // Two percent character spacing: wider cells, so fewer columns, and the same rows.
     tap(&mut rt, "char-spacing-larger");
     tap(&mut rt, "char-spacing-larger");
     let told = resizes(&sent);
@@ -565,7 +608,7 @@ fn line_height_and_character_spacing_change_the_rows_and_columns_a_server_is_tol
     let size = rt.state.settings.font_size * crate::app::platform::fonts::PT_TO_PX;
     let before = term::metrics_for(size, &Typography::default()).cell.0;
     let after = term::metrics_for(size, &font).cell.0;
-    assert!((after - before - 2. * crate::app::platform::fonts::PT_TO_PX).abs() < 1e-3);
+    assert!((after - before * 1.02).abs() < 1e-3);
     assert!((pane[2] / after).floor() < (pane[2] / before).floor());
 
     // A step at the end of the range changes nothing and tells the server nothing.
@@ -603,24 +646,30 @@ fn a_pane_this_client_does_not_size_is_never_told_a_size() {
     // +40% over the natural height at the saved size in points, in pixels.
     let natural =
         (rt.state.settings.font_size * crate::app::platform::fonts::PT_TO_PX * 1.4).ceil();
-    let height = (natural * 1.4).ceil();
+    let height = natural * 1.4;
     assert_eq!(rt.state.metrics().cell.1, height);
     let cursor = rect(&rt, "gblock:a/cursor");
-    assert_eq!(cursor[3], height, "{cursor:?} is a cell tall");
+    // Rune snaps layout bounds to 1/64 of a pixel.
+    assert_eq!(
+        cursor[3],
+        (height * 64.).round() / 64.,
+        "{cursor:?} is a cell tall"
+    );
     std::fs::remove_file(&rt.state.settings_path).ok();
 }
 
 #[test]
-fn the_style_spacing_unit_and_bold_italic_choices_save_and_apply_at_once() {
+fn style_percentage_spacing_and_bold_italic_choices_save_and_apply_at_once() {
     let mut rt = settings_on(TERMINAL, |_| {});
-    choose(&mut rt, "font-style", "Bold Italic");
-    assert_eq!(rt.state.settings.terminal.font.style, FontStyle::BoldItalic);
+    choose(&mut rt, "font-style", "Medium (500)");
+    tap(&mut rt, "font-italic");
+    assert_eq!(rt.state.settings.terminal.font.style, FontStyle::Italic);
     let style = rt.state.metrics().style;
-    assert_eq!((style.weight, style.italic), (700., true));
+    assert_eq!((style.weight, style.italic), (500., true));
     assert!(on_settings(&rt));
 
     tap(&mut rt, "open-advanced-font");
-    // The value says its unit, one name for it everywhere: points are "pt".
+    assert!(!has(&rt, "char-spacing-unit"));
     let spacing = |rt: &Runtime<Workspace>| {
         let stepper = element(rt, "char-spacing-smaller").rect;
         rt.elements()
@@ -631,11 +680,9 @@ fn the_style_spacing_unit_and_bold_italic_choices_save_and_apply_at_once() {
             .find_map(|e| e.text.filter(|t| t.ends_with("pt") || t.ends_with('%')))
             .expect("the spacing's value")
     };
-    assert_eq!(spacing(&rt), "0 pt");
-    assert!(shown(&rt, "Points, from \u{2212}3 to +12."));
-    assert!(!shown(&rt, "px"));
+    assert_eq!(spacing(&rt), "0%");
     tap(&mut rt, "char-spacing-larger");
-    assert_eq!(spacing(&rt), "+1 pt");
+    assert_eq!(spacing(&rt), "+1%");
     // The two steppers are alone in their rows' trailing slots, so they share both edges.
     let edges = |rt: &Runtime<Workspace>, key: &str| {
         let (less, more) = (
@@ -645,17 +692,10 @@ fn the_style_spacing_unit_and_bold_italic_choices_save_and_apply_at_once() {
         (less[0], more[0] + more[2])
     };
     assert_eq!(edges(&rt, "line-height"), edges(&rt, "char-spacing"));
-    choose(&mut rt, "char-spacing-unit", "Percent");
-    let font = rt.state.settings.terminal.font.clone();
-    assert_eq!((font.spacing, font.spacing_unit), (1, SpacingUnit::Percent));
-    assert_eq!(spacing(&rt), "+1%");
-    assert!(shown(&rt, "A share of the character's width"));
-    assert_eq!(edges(&rt, "line-height"), edges(&rt, "char-spacing"));
-    tap(&mut rt, "char-spacing-larger");
-    assert_eq!(rt.state.settings.terminal.font.spacing, 6, "5% a step");
     tap(&mut rt, "char-spacing-smaller");
+    assert_eq!(spacing(&rt), "0%");
     tap(&mut rt, "char-spacing-smaller");
-    assert_eq!(rt.state.settings.terminal.font.spacing, -4);
+    assert_eq!(spacing(&rt), "\u{2212}1%");
 
     choose(&mut rt, "bold-italic", "Italic only");
     let m = rt.state.metrics();
@@ -669,18 +709,20 @@ fn the_style_spacing_unit_and_bold_italic_choices_save_and_apply_at_once() {
     assert_eq!(
         saved,
         Typography {
-            style: FontStyle::BoldItalic,
+            style: FontStyle::Italic,
+            normal_weight: Some(500),
             line_height: 0,
-            spacing: -4,
+            spacing: -1,
             spacing_unit: SpacingUnit::Percent,
             ligatures: false,
             bold_italic: BoldItalic::ItalicOnly,
+            ..Default::default()
         }
     );
     // The Terminal page's row says what is away from its default.
     press(&mut rt, Key::Escape);
     settle(&mut rt);
-    assert!(shown(&rt, "Spacing \u{2212}4% · Italic only"));
+    assert!(shown(&rt, "Spacing \u{2212}1% · Italic only"));
     // More than two would not fit the row: they are counted.
     rt.update(|s, _| s.edit_typography(|font| font.line_height = 10));
     settle(&mut rt);
@@ -692,10 +734,7 @@ fn the_style_spacing_unit_and_bold_italic_choices_save_and_apply_at_once() {
 fn fallback_fonts_are_added_from_all_fonts_and_kept_in_the_order_given() {
     let mut rt = settings_on(Place::AdvancedFont, |_| {});
     assert!(!has(&rt, "fallback:0"), "none to begin with");
-    assert!(shown(
-        &rt,
-        "A change to the list applies when you reopen the client."
-    ));
+    assert!(shown(&rt, "After these fonts, Rex tries"));
 
     for family in ["Noto Color Emoji", "Symbols Nerd Font", "Noto Sans CJK JP"] {
         tap(&mut rt, "fallback-add");
@@ -718,10 +757,7 @@ fn fallback_fonts_are_added_from_all_fonts_and_kept_in_the_order_given() {
         ["Noto Color Emoji", "Symbols Nerd Font", "Noto Sans CJK JP"]
     );
     assert!(has(&rt, "fallback:2") && !has(&rt, "fallback:3"));
-    assert!(shown(
-        &rt,
-        "The list changed and applies when you reopen the client."
-    ));
+    assert!(shown(&rt, "After these fonts, Rex tries"));
     assert!(rt.state.notices.is_empty(), "the page says it");
 
     // The picker can't add a family twice, or the terminal font: both say why.
@@ -843,6 +879,8 @@ fn font_fallback_on_the_command_line_still_overrides_the_saved_list() {
         "rex-rune",
         "--endpoint",
         endpoint,
+        "--font",
+        "IBM Plex Mono",
         "--font-fallback",
         "Noto Sans CJK JP",
         "--font-fallback",
@@ -865,14 +903,19 @@ fn font_fallback_on_the_command_line_still_overrides_the_saved_list() {
     assert_eq!(
         options.fonts(&settings),
         (
-            "JetBrainsMono Nerd Font",
+            "IBM Plex Mono",
             &["Noto Sans CJK JP".to_owned(), "Inter".to_owned()][..]
         )
     );
     let handle = rune::App::new(AppSpec::new("Rex", (1024., 700.), placeholder, view)).handle();
     let scratch = crate::app::scratch::Folder::new("font-override");
     let path = scratch.join("workspace.json");
-    let mut ws = Workspace::new(options, settings, path, handle, None);
+    let (primary, fallbacks) = options.fonts(&settings);
+    let launch = crate::app::fonts::load(primary, fallbacks);
+    let mut ws = Workspace::new(options, settings, path, handle, Some(&launch));
+    assert_eq!(ws.fonts.requested, "IBM Plex Mono");
+    assert_eq!(ws.fonts.drawn(), Some("IBM Plex Mono"));
+    assert_eq!(ws.fonts.weights, [400, 500]);
     ws.test_folder = Some(scratch);
     ws.perform(Intent::Settings, &mut rune::Tx::default());
     ws.open_advanced_fonts(&mut rune::Tx::default());
@@ -890,6 +933,7 @@ fn font_fallback_on_the_command_line_still_overrides_the_saved_list() {
     tap(&mut rt, "fallback-add");
     choose_family(&mut rt, "Symbols Nerd Font");
     let saved = Settings::load(&rt.state.settings_path).unwrap();
+    assert_eq!(saved.font_family, "JetBrainsMono Nerd Font");
     assert_eq!(
         saved.font_fallbacks,
         ["Noto Color Emoji", "Symbols Nerd Font"]
@@ -902,6 +946,59 @@ fn font_fallback_on_the_command_line_still_overrides_the_saved_list() {
 }
 
 #[test]
+fn weights_follow_the_active_family_and_apply_live_to_the_grid() {
+    let mut rt = settings_on(Place::AdvancedFont, |ws| {
+        ws.fonts.weights = &[200, 300, 400, 500, 600, 700, 800];
+        ws.settings.font_family = "VibesMono Nerd Font".into();
+    });
+    tap(&mut rt, "font-style");
+    let Some(PanelKind::Choice(choice)) = rt.state.panel.as_ref().map(|p| &p.kind) else {
+        panic!("no weight choices");
+    };
+    assert_eq!(
+        choice.options,
+        [
+            "ExtraLight (200)",
+            "Light (300)",
+            "Regular (400)",
+            "Medium (500)",
+            "SemiBold (600)",
+            "Bold (700)",
+            "ExtraBold (800)"
+        ]
+    );
+    assert_eq!(choice.current, Some(2));
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    choose(&mut rt, "font-style", "Medium (500)");
+    let normal = rt.state.metrics();
+    assert_eq!((normal.style.weight, normal.bold_weight), (500., 700));
+    choose(&mut rt, "bold-weight", "ExtraBold (800)");
+    let both = rt.state.metrics();
+    assert_eq!((both.style.weight, both.bold_weight), (500., 800));
+    assert_eq!(both.cell, normal.cell);
+    let saved = Settings::load(&rt.state.settings_path)
+        .unwrap()
+        .terminal
+        .font;
+    assert_eq!(
+        (saved.normal_weight, saved.bold_weight),
+        (Some(500), Some(800))
+    );
+    assert_eq!(crate::app::font_page::summary(&rt.state), "Bold 800");
+
+    // A family change can leave both the default and a saved weight unavailable.
+    rt.update(|ws, _| ws.fonts.weights = &[350, 600]);
+    settle(&mut rt);
+    assert!(shown(&rt, "500 (nearest)"));
+    choose(&mut rt, "font-style", "350");
+    assert_eq!(rt.state.metrics().style.weight, 350.);
+    choose(&mut rt, "font-style", "Default (400)");
+    choose(&mut rt, "bold-weight", "Default (700)");
+    assert_eq!(rt.state.settings.terminal.font, Typography::default());
+}
+
+#[test]
 fn advanced_controls_are_searchable_and_pickers_fit_the_minimum_window() {
     let mut ws = workspace_hosts(1);
     ws.settings.font_family = "A very long missing family with an apostrophe's name".into();
@@ -911,6 +1008,9 @@ fn advanced_controls_are_searchable_and_pickers_fit_the_minimum_window() {
     settle(&mut rt);
     let mut camera = Camera::new();
     for (query, label, control) in [
+        ("font style", "Font style", "font-style"),
+        ("kerning", "Kerning", "kerning"),
+        ("bold weight", "Bold weight", "bold-weight"),
         ("line height", "Line height", "line-height-larger"),
         (
             "character spacing",
@@ -933,7 +1033,14 @@ fn advanced_controls_are_searchable_and_pickers_fit_the_minimum_window() {
             s.open_settings_hit(at, tx);
         });
         settle(&mut rt);
-        assert_eq!(rt.state.settings_page(), ADVANCED);
+        assert_eq!(
+            rt.state.settings_page(),
+            if control == "font-style" {
+                TERMINAL_PAGE
+            } else {
+                ADVANCED
+            }
+        );
         let r = element(&rt, control).rect;
         assert!(
             r[0] >= 0. && r[0] + r[2] <= 640. && r[1] >= 0. && r[1] + r[3] <= 480.,
@@ -974,8 +1081,8 @@ fn advanced_controls_are_searchable_and_pickers_fit_the_minimum_window() {
 #[test]
 fn a_launch_font_override_is_distinct_from_the_saved_family() {
     let rt = settings_on(TERMINAL, |s| {
-        s.terminal_family = Some("Inter");
-        s.launch_font = "Inter".into();
+        s.fonts.terminal = Some("Inter");
+        s.fonts.requested = "Inter".into();
     });
     assert!(shown(
         &rt,
@@ -1022,9 +1129,8 @@ fn the_font_settings_draw_their_picker_and_pages() {
         );
         if on {
             ws.settings.font_family = "IBM Plex Mono".into();
-            ws.launch_font = "IBM Plex Mono".into();
-            ws.launch_saved_font = "IBM Plex Mono".into();
-            ws.terminal_family = Some("IBM Plex Mono");
+            ws.fonts.requested = "IBM Plex Mono".into();
+            ws.fonts.terminal = Some("IBM Plex Mono");
         }
         prepare(&mut ws);
         ws.perform(Intent::Settings, &mut rune::Tx::default());
@@ -1114,6 +1220,7 @@ fn the_font_settings_draw_their_picker_and_pages() {
             spacing_unit: SpacingUnit::Percent,
             ligatures: false,
             bold_italic: BoldItalic::BoldOnly,
+            ..Default::default()
         };
     });
     let mut camera = Camera::new();
@@ -1121,9 +1228,6 @@ fn the_font_settings_draw_their_picker_and_pages() {
     rt.update(|_, tx| tx.scroll_into_view("fallback:2"));
     settle(&mut rt);
     snap(&mut camera, &mut rt, "font-fallback-list");
-    tap(&mut rt, "char-spacing-unit");
-    snap(&mut camera, &mut rt, "font-spacing-unit");
-    press(&mut rt, Key::Escape);
     press(&mut rt, Key::Escape);
     settle(&mut rt);
     snap(&mut camera, &mut rt, "font-typography-card-changed");
@@ -1183,7 +1287,7 @@ fn the_adjusted_grid_draws_wide_combining_selection_and_forced_cursor() {
             2
         );
         let cursor = rect(&rt, "gblock:a/cursor");
-        assert_eq!(cursor[3], cell.1);
+        assert_eq!(cursor[3], (cell.1 * 64.).round() / 64.);
         assert!(cursor[2] < cell.0 / 2., "forced bar in the adjusted cell");
         if let Some(mut camera) = Camera::new() {
             camera.snap(&mut rt, name);
@@ -1193,9 +1297,12 @@ fn the_adjusted_grid_draws_wide_combining_selection_and_forced_cursor() {
 }
 
 #[test]
-fn ligature_switch_saves_only_on_and_resumes_at_zero_spacing() {
+fn kerning_and_ligatures_save_only_on_and_resume_at_zero_spacing() {
     let mut rt = settings_on(Place::AdvancedFont, |_| {});
     let cell = rt.state.metrics().cell;
+    assert!(!rt.state.settings.terminal.font.kerning);
+    tap(&mut rt, "kerning");
+    assert!(rt.state.metrics().kerning);
     assert!(!rt.state.settings.terminal.font.ligatures);
     assert!(!element(&rt, "ligatures").disabled);
     tap(&mut rt, "ligatures");
@@ -1203,10 +1310,19 @@ fn ligature_switch_saves_only_on_and_resumes_at_zero_spacing() {
     assert_eq!(rt.state.metrics().cell, cell);
     tap(&mut rt, "char-spacing-larger");
     assert!(element(&rt, "ligatures").disabled);
+    assert!(element(&rt, "kerning").disabled);
+    assert!(!rt.state.metrics().kerning);
+    assert!(
+        Settings::load(&rt.state.settings_path)
+            .unwrap()
+            .terminal
+            .font
+            .kerning
+    );
     assert_eq!(
         rt.elements()
             .iter()
-            .filter(|e| e.text.as_deref() == Some("Ligatures need character spacing set to 0."))
+            .filter(|e| e.text.as_deref() == Some("Ligatures need character spacing set to 0%."))
             .count(),
         1
     );
@@ -1223,15 +1339,18 @@ fn ligature_switch_saves_only_on_and_resumes_at_zero_spacing() {
     assert!(rt.state.metrics().ligatures);
     assert!(!element(&rt, "ligatures").disabled);
     assert_eq!(rt.state.metrics().cell, cell);
+    assert!(rt.state.metrics().kerning);
+    tap(&mut rt, "kerning");
     tap(&mut rt, "ligatures");
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&rt.state.settings_path).unwrap()).unwrap();
     assert!(!rt.state.settings.terminal.font.ligatures);
     assert!(saved["terminal"]["font"].get("ligatures").is_none());
+    assert!(saved["terminal"]["font"].get("kerning").is_none());
 }
 
 #[test]
-#[ignore = "real-font capture; run alone with JetBrains Mono and REX_TEST_SNAP_DIR"]
+#[ignore = "run alone with REX_TEST_SNAP_DIR and an installed REX_TEST_LIGATURE_FAMILY"]
 fn ligatures_draw_in_the_pane_and_settings() {
     let size = if std::env::var_os("REX_M26_MINIMUM").is_some() {
         (640., 480.)
@@ -1251,9 +1370,15 @@ fn ligatures_draw_in_the_pane_and_settings() {
          世界 ── \u{e0b0} ->  =>  !=  ===  <=>  |\u{1b}[2;2H"
             .as_bytes(),
     );
-    let fonts = crate::app::fonts::load("JetBrains Mono", &[]);
-    assert_eq!(fonts.terminal, Some("JetBrains Mono"));
-    ws.terminal_family = fonts.terminal;
+    // Use the same family as the shaping test so an installed Nerd Font
+    // build can also exercise the real grid and the Settings preview.
+    let family =
+        std::env::var("REX_TEST_LIGATURE_FAMILY").unwrap_or_else(|_| "JetBrains Mono".into());
+    let fonts = crate::app::fonts::load(&family, &[]);
+    assert_eq!(fonts.terminal, Some(family.as_str()));
+    ws.settings.font_family.clone_from(&family);
+    ws.fonts.requested = family;
+    ws.apply_font_family();
     let mut rt = Runtime::with_text(
         ws,
         view,
@@ -1353,7 +1478,7 @@ fn a_terminal_font_that_is_not_installed_says_so_on_its_own_row() {
     // The saved family, which this launch asked for, isn't installed: terminals are drawn
     // in the bundled font.
     let mut rt = settings_on(TERMINAL, |_| {});
-    assert!(rt.state.terminal_family.is_none());
+    assert!(rt.state.fonts.terminal.is_none());
     let (chip, name, row) = (
         element(&rt, "font-missing"),
         element(&rt, "font-name").rect,
@@ -1377,7 +1502,7 @@ fn a_terminal_font_that_is_not_installed_says_so_on_its_own_row() {
     let helper = rt
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.text.as_deref() == Some("Applies when you reopen the client."))
+        .find(|e| !e.exiting && e.text.as_deref() == Some("Applies to all open panes."))
         .expect("the row's helper")
         .rect;
     assert!(helper[3] < 20., "one line: {helper:?}");
@@ -1390,12 +1515,10 @@ fn a_terminal_font_that_is_not_installed_says_so_on_its_own_row() {
         note[1] > row[1] && note[1] + note[3] <= advanced[1],
         "{note:?} is between the Typography card and Advanced font settings {advanced:?}"
     );
-    // A family that is installed, chosen for the next launch, has no warning.
+    // A bundled family is immediately available.
     tap(&mut rt, "font-choose");
-    type_text(&mut rt, "hack");
-    press(&mut rt, Key::Enter);
-    settle(&mut rt);
-    assert_eq!(rt.state.settings.font_family, "Hack Nerd Font Mono");
+    choose_family(&mut rt, "IBM Plex Mono");
+    assert_eq!(rt.state.settings.font_family, "IBM Plex Mono");
     assert!(!has(&rt, "font-missing"));
     // One the installed families do not have, saved in the file, does.
     rt.update(|s, _| s.settings.font_family = "Gone Mono".into());
@@ -1408,7 +1531,7 @@ fn a_terminal_font_that_is_not_installed_says_so_on_its_own_row() {
 fn a_missing_terminal_font_names_the_platform_family_drawn_in_its_place() {
     // Where the platform has a monospaced family of its own (macOS, Windows), the grid uses
     // it, and Settings says which instead of the bundled font.
-    let mut rt = settings_on(TERMINAL, |ws| ws.stand_in_family = Some("Menlo"));
+    let mut rt = settings_on(TERMINAL, |ws| ws.fonts.stand_in = Some("Menlo"));
     assert!(has(&rt, "font-missing"));
     assert_eq!(
         element(&rt, "font-drawn").text.as_deref(),
@@ -1422,14 +1545,9 @@ fn a_missing_terminal_font_names_the_platform_family_drawn_in_its_place() {
         "{why}"
     );
     tap(&mut rt, "font-choose");
-    type_text(&mut rt, "hack");
-    press(&mut rt, Key::Enter);
-    settle(&mut rt);
-    assert_eq!(
-        element(&rt, "font-drawn").text.as_deref(),
-        Some(
-            "Hack Nerd Font Mono is saved and applies when you reopen the client. Until then terminals use Menlo."
-        )
-    );
+    choose_family(&mut rt, "IBM Plex Mono");
+    assert_eq!(rt.state.fonts.terminal, Some("IBM Plex Mono"));
+    assert_eq!(rt.state.fonts.stand_in, None);
+    assert!(!has(&rt, "font-drawn"));
     std::fs::remove_file(&rt.state.settings_path).ok();
 }

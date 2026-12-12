@@ -701,6 +701,13 @@ impl Settings {
         }
         let mut settings: Self = serde_json::from_value(value.clone())
             .with_context(|| format!("Unable to read {}", path.display()))?;
+        // Older windows could save a nonzero spacing without writing the
+        // default unit ("px", meaning points). New writes always pair the two.
+        if settings.terminal.font.spacing != 0
+            && value.pointer("/terminal/font/spacing_unit").is_none()
+        {
+            settings.terminal.font.spacing_unit = typography::SpacingUnit::Px;
+        }
         // Points already, read as such where a point is a logical pixel.
         settings.font_size_unit = FontSizeUnit::Pt;
         for host in &mut settings.hosts {
@@ -1017,6 +1024,15 @@ fn merge_settings(
                 };
             }
         }
+    }
+    // Older clients read a missing unit as points. When spacing changes, write
+    // its unit too, even if it matches our default and would be left out of the diff.
+    if let Some(font) = base.get_mut("terminal").and_then(|t| t.get_mut("font"))
+        && let Some(font) = font.as_object_mut()
+        && let Some(next_font) = next.get("terminal").and_then(|t| t.get("font"))
+        && font.get("spacing") != next_font.get("spacing")
+    {
+        font.remove("spacing_unit");
     }
     merge_object(disk, &base, &next);
     // One choice in two keys. Otherwise a window picking Sidebar from Top

@@ -177,7 +177,8 @@ def run():
             key("Tab")
             key("Tab")
             key("Tab")
-            key("Tab")  # Back, Close, family picker, font style, font smaller, font larger
+            key("Tab")
+            key("Tab")  # Back, Close, family, weight, italic, smaller, larger
             key("Return")
             assert json.loads(config.read_text())["font_size"] == original_size + 1
             key("shift+Tab")

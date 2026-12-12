@@ -688,7 +688,7 @@ fn notifications(s: &Workspace) -> El {
 }
 
 fn terminal(s: &Workspace) -> El {
-    super::terminal_page::terminal(s)
+    super::terminal_page::terminal(s, false)
 }
 
 fn host_card(s: &Workspace, i: usize, last: bool) -> El {
@@ -968,7 +968,7 @@ pub(super) fn body(s: &Workspace, page: super::settings_nav::Page) -> El {
     let section = match page {
         super::settings_nav::Page::Section(section) => section,
         super::settings_nav::Page::Sub(super::settings_nav::SubPage::AdvancedFont) => {
-            return super::font_page::advanced(s);
+            return super::terminal_page::terminal(s, true);
         }
     };
     match section {

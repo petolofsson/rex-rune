@@ -3,8 +3,8 @@ use super::widgets::Pill;
 use super::{
     panel::Intent,
     settings_kit::{
-        ChipTone, button, card, disclosure, footnote, page, preview_well, row_frame, section,
-        select_row, setting, state_chip, stepper, value_popup,
+        ChipTone, button, card, disclosure, disclosure_row, footnote, page, preview_well,
+        row_frame, section, select_row, setting, state_chip, stepper, value_popup,
     },
     term::{
         self,
@@ -13,9 +13,8 @@ use super::{
     theme::*,
     workspace::Workspace,
 };
-use rex_rune::settings::{
-    terminal::{CursorStyle, LocalEcho, OptionKey, SelectionColor, TerminalConfig},
-    typography::FontStyle,
+use rex_rune::settings::terminal::{
+    CursorStyle, LocalEcho, OptionKey, SelectionColor, TerminalConfig,
 };
 use rune::{El, TextStyle, col, row, text};
 
@@ -304,10 +303,10 @@ fn selection(s: &Workspace, inks: &Inks) -> El {
 
 fn terminal_font(s: &Workspace) -> El {
     let saved = &s.settings.font_family;
-    let (label, helper) = ("Terminal font", "Applies when you reopen the client.");
+    let (label, helper) = ("Terminal font", "Applies to all open panes.");
     // The saved family is not installed: this launch asked for it and got a stand-in
     // instead, or the installed families, once read, have none of that name.
-    let missing = if s.terminal_family.is_none() && saved.eq_ignore_ascii_case(&s.launch_font) {
+    let missing = if s.fonts.terminal.is_none() && saved.eq_ignore_ascii_case(&s.fonts.requested) {
         true
     } else {
         s.fonts.installed(saved) == Some(false)
@@ -323,7 +322,7 @@ fn terminal_font(s: &Workspace) -> El {
             "Not installed",
             ChipTone::Attention,
             &format!(
-                "{}. An unavailable primary uses {} on reopen.",
+                "{}. An unavailable primary uses {}.",
                 super::platform::fonts::NOT_FOUND,
                 super::fonts::stand_in_words()
             ),
@@ -367,27 +366,20 @@ fn terminal_font(s: &Workspace) -> El {
         ))
 }
 
-fn typography(s: &Workspace, inks: &Inks) -> El {
+fn typography(s: &Workspace, inks: &Inks, expanded: bool) -> El {
     let saved = &s.settings.font_family;
-    let active = s
-        .terminal_family
-        .or(s.stand_in_family)
-        .unwrap_or("IBM Plex Mono (bundled)");
+    let active = s.fonts.drawn().unwrap_or("IBM Plex Mono (bundled)");
     // The row's helper is one sentence. What terminals are drawn in now goes under the card,
     // and only while that isn't the family the row names.
-    let drawn = if *saved != s.launch_saved_font {
-        Some(format!(
-            "{saved} is saved and applies when you reopen the client. Until then terminals use {active}."
-        ))
-    } else if s.terminal_family.is_none() {
+    let drawn = if s.fonts.terminal.is_none() {
         Some(format!(
             "{} isn't installed, so terminals use {active}.",
-            s.launch_font
+            s.fonts.requested
         ))
-    } else if !saved.eq_ignore_ascii_case(&s.launch_font) {
+    } else if !saved.eq_ignore_ascii_case(&s.fonts.requested) {
         Some(format!(
             "This launch uses --font {} instead of the saved family; terminals use {active}.",
-            s.launch_font
+            s.fonts.requested
         ))
     } else {
         None
@@ -404,20 +396,16 @@ fn typography(s: &Workspace, inks: &Inks) -> El {
                 &typography_sample(inks),
             ),
             terminal_font(s),
-            select_row(
-                "font-style",
-                "Font style",
-                "The face ordinary text is drawn in.",
-                &FontStyle::ALL.map(FontStyle::name),
-                FontStyle::ALL
-                    .iter()
-                    .position(|choice| *choice == style)
-                    .unwrap_or_default(),
-                |s, i, _| {
-                    s.edit_typography(|font| {
-                        font.style = FontStyle::ALL[i.min(FontStyle::ALL.len() - 1)]
-                    })
-                },
+            super::font_page::weight_row(s, false),
+            setting(
+                "Italic",
+                "",
+                rune_kit::Switch::new(style.italic())
+                    .label("Italic")
+                    .hide_label()
+                    .on_toggle(|s: &mut Workspace| s.edit_typography(|font| font.toggle_italic()))
+                    .build(palette().kit())
+                    .key("font-italic"),
             ),
             setting(
                 "Font size",
@@ -433,13 +421,15 @@ fn typography(s: &Workspace, inks: &Inks) -> El {
         .into_iter()
         // What terminals are drawn in now goes right under the card whose row it explains.
         .chain(drawn.map(|words| footnote(words).key("font-drawn")))
-        .chain([card([disclosure(
+        .chain([card([disclosure_row(
             "open-advanced-font",
             "Advanced font settings",
             "",
             &super::font_page::summary(s),
+            Some(expanded),
             |s, tx| s.open_advanced_fonts(tx),
-        )])]),
+        )])])
+        .chain(expanded.then(|| super::font_page::advanced(s))),
     )
 }
 
@@ -462,7 +452,7 @@ fn padding_row(key: &str, label: &str, value: f32, vertical: bool) -> El {
     )
 }
 
-pub fn terminal(s: &Workspace) -> El {
+pub fn terminal(s: &Workspace, expanded: bool) -> El {
     let inks = Inks::of(s);
     let shells = s.settings.hosts.iter().enumerate().map(|(i, host)| {
         disclosure(
@@ -474,7 +464,7 @@ pub fn terminal(s: &Workspace) -> El {
         )
     });
     page([
-        typography(s, &inks),
+        typography(s, &inks, expanded),
         section(
             "Layout",
             [

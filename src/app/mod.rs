@@ -469,13 +469,17 @@ pub fn run(
 ) -> anyhow::Result<()> {
     // Before settings are read: they are resolved against this platform's defaults.
     platform::keys::init();
-    let (settings, path) = match &options.config {
+    let (mut settings, path) = match &options.config {
         Some(path) => (Settings::load(path)?, path.clone()),
         None => Settings::load_default()?,
     };
     let size = options.startup_size(&settings);
     let (family, fallbacks) = options.fonts(&settings);
     let fonts = fonts::launch(family, fallbacks);
+    let font_size = options.font_size.unwrap_or(settings.font_size);
+    settings.migrate_character_spacing(&path, |font| {
+        term::advance_in_points(font, font_size, &fonts)
+    });
     // Before any window exists: Rune keeps the first id it is given.
     rune::set_app_id(app_id(options.app_id.as_deref(), &mut std::io::stderr()));
     if let Err(error) = rune::set_app_icon(APP_ICON) {
@@ -506,15 +510,12 @@ pub fn run(
             changed
         });
     });
-    let terminal = fonts.terminal;
-    let stand_in = fonts.stand_in;
     let restart_request = exit::Target::default();
     let sounds = sounds::Sounds::default();
     exit::arm(sounds.shutdown(), restart_request.clone(), restart);
     let mut app = app
         .init(move || {
-            let mut workspace = Workspace::new(options, settings, path, handle, terminal);
-            workspace.stand_in_family = stand_in;
+            let mut workspace = Workspace::new(options, settings, path, handle, Some(&fonts));
             workspace.restart = restart_request;
             workspace.sounds = sounds;
             workspace.font_catalog();
