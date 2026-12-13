@@ -190,6 +190,15 @@ pub struct TerminalConfig {
     pub cursor_style: CursorStyle,
     /// Draw `cursor_style` whatever shape a program asks for.
     pub cursor_force: bool,
+    /// Blink visible terminal cursors regardless of the program's blink request.
+    #[serde(skip_serializing_if = "is_default")]
+    pub cursor_blink: bool,
+    /// Duration of one complete visible and hidden cycle in milliseconds.
+    #[serde(skip_serializing_if = "is_default_blink_cycle")]
+    pub cursor_blink_ms: u32,
+    /// Draw the reported cursor even when the program hides it.
+    #[serde(skip_serializing_if = "is_default")]
+    pub cursor_reveal: bool,
     /// Show the keys pressed so far of a multi-key shortcut in the toolbar.
     pub key_sequence_hints: bool,
     #[serde(skip_serializing_if = "is_default")]
@@ -220,12 +229,30 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
+const DEFAULT_BLINK_MS: u32 = 1200;
+
+fn is_default_blink_cycle(value: &u32) -> bool {
+    *value == DEFAULT_BLINK_MS
+}
+
+impl TerminalConfig {
+    pub const BLINK_MS: (u32, u32) = (400, 10_000);
+
+    pub fn blink_cycle_ms(&self) -> u32 {
+        self.cursor_blink_ms
+            .clamp(Self::BLINK_MS.0, Self::BLINK_MS.1)
+    }
+}
+
 impl Default for TerminalConfig {
     fn default() -> Self {
         Self {
             font: Default::default(),
             cursor_style: CursorStyle::default(),
             cursor_force: false,
+            cursor_blink: false,
+            cursor_blink_ms: DEFAULT_BLINK_MS,
+            cursor_reveal: false,
             key_sequence_hints: true,
             option_key: OptionKey::default(),
             local_echo: LocalEcho::default(),
@@ -251,6 +278,8 @@ mod tests {
         assert_eq!(old.terminal, TerminalConfig::default());
         let t = old.terminal;
         assert_eq!(t.cursor_style, CursorStyle::Block);
+        assert!(!t.cursor_blink && !t.cursor_reveal);
+        assert_eq!(t.blink_cycle_ms(), 1200);
         assert!(!t.cursor_force && !t.copy_on_selection && !t.primary_selection);
         assert!(t.key_sequence_hints && !t.selection_rounded && !t.keep_program_background);
         assert_eq!(
@@ -324,6 +353,9 @@ mod tests {
                 let terminal = TerminalConfig {
                     cursor_style: style,
                     cursor_force: true,
+                    cursor_blink: true,
+                    cursor_blink_ms: 1500,
+                    cursor_reveal: true,
                     key_sequence_hints: false,
                     option_key: OptionKey::Alt,
                     local_echo: LocalEcho::Adaptive,

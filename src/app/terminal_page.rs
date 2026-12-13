@@ -119,6 +119,7 @@ fn cursor(s: &Workspace, inks: &Inks) -> El {
     let config = &s.settings.terminal;
     let mut sample = inks.sample(vec![vec![plain("~/rex ").color(inks.path), plain("$ ")]]);
     sample.cursor = Some(((8, 0), config.cursor_style.shape()));
+    sample.blink_off = config.cursor_blink && s.cursor_blink.off();
     section(
         "Cursor",
         [
@@ -150,10 +151,54 @@ fn cursor(s: &Workspace, inks: &Inks) -> El {
                         &mut c.cursor_force
                     }),
                 ),
+                setting(
+                    "Force cursor blink",
+                    "Blink in every visible pane, even when a program requests a steady cursor.",
+                    toggle(
+                        "cursor-blink",
+                        "Force cursor blink",
+                        config.cursor_blink,
+                        |c| &mut c.cursor_blink,
+                    ),
+                ),
+                setting(
+                    "Blink cycle",
+                    "Time for one full blink, from 400 to 10,000 ms.",
+                    rune_kit::NumberField::new(&s.blink_cycle_input)
+                        .label("Blink cycle in milliseconds")
+                        .controlled_value(Some(f64::from(config.blink_cycle_ms())))
+                        .integer()
+                        .min(f64::from(TerminalConfig::BLINK_MS.0))
+                        .max(f64::from(TerminalConfig::BLINK_MS.1))
+                        .allow_empty(false)
+                        .suffix("ms")
+                        .width(Some(104.))
+                        .height(26.)
+                        .text_style(ui(13.))
+                        .on_edit(|s: &mut Workspace| &mut s.blink_cycle_input)
+                        .on_commit(|s: &mut Workspace, value| {
+                            if let Some(ms) = value
+                                && s.settings.terminal.cursor_blink_ms != ms as u32
+                            {
+                                s.settings.terminal.cursor_blink_ms = ms as u32;
+                                s.save();
+                            }
+                        })
+                        .build(palette().kit())
+                        .key("cursor-blink-cycle"),
+                ),
+                setting(
+                    "Show hidden cursor",
+                    "Show the last position reported by the program. It may be away from the prompt.",
+                    toggle(
+                        "cursor-reveal",
+                        "Show hidden cursor",
+                        config.cursor_reveal,
+                        |c| &mut c.cursor_reveal,
+                    ),
+                ),
             ]),
-            footnote(
-                "The cursor is steady and never blinks. A pane without the keyboard shows a hollow block.",
-            ),
+            footnote("A pane without the keyboard shows a hollow block."),
         ],
     )
 }

@@ -158,6 +158,8 @@ pub struct Workspace {
     /// The window's own buttons as the desktop lays them out (`platform::chrome::buttons`):
     /// Close alone at the right until a desktop names another layout.
     pub window_buttons: super::platform::chrome::buttons::ButtonLayout,
+    pub cursor_blink: super::term::CursorBlink,
+    pub blink_cycle_input: rune_kit::NumberFieldState,
     /// What the window system said of the window when the view last ran: whether it is
     /// maximized, and whether it can minimize and maximize.
     pub window_state: std::cell::Cell<super::window_controls::WindowState>,
@@ -453,6 +455,8 @@ impl Workspace {
             window_focused: true,
             own_frame: cfg!(test) || super::platform::chrome::OWN_FRAME,
             window_buttons: Default::default(),
+            cursor_blink: Default::default(),
+            blink_cycle_input: Default::default(),
             window_state: Default::default(),
             #[cfg(test)]
             window_presses: Vec::new(),

@@ -651,6 +651,8 @@ fn pane_card(
             let colors = s.term_colors();
             let look = GridLook {
                 cursor: Some(cursor),
+                blink: s.settings.terminal.cursor_blink.then_some(&s.cursor_blink),
+                reveal_cursor: s.settings.terminal.cursor_reveal,
                 cursor_force: s
                     .settings
                     .terminal

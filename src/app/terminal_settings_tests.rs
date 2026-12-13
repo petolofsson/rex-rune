@@ -252,6 +252,156 @@ fn a_cursor_style_reaches_every_pane_worker_once_and_claims_nothing() {
 }
 
 #[test]
+fn cursor_blink_overrides_steady_requests_on_both_screens_without_hiding_ime() {
+    for output in [b"$ \x1b[2 q".as_slice(), b"\x1b[?1049heditor\x1b[6 q"] {
+        let (mut ws, _host) = tabbed_workspace("single");
+        let (sender, _sent) = flume::unbounded();
+        framed_terminal(&mut ws, "block:a", &sender, output);
+        let mut rt = polled_runtime(ws);
+        let cursor = "gblock:a/cursor";
+        rt.frame(0.65);
+        assert!(has(&rt, cursor), "steady by default");
+        rt.set_wall_time(std::time::UNIX_EPOCH);
+        rt.update(|s, _| s.settings.terminal.cursor_blink = true);
+        rt.frame(0.01);
+        assert!(has(&rt, cursor));
+        rt.frame(0.61);
+        assert!(!has(&rt, cursor), "blink off");
+        assert!(has(&rt, "gblock:a/ime"));
+        rt.frame(0.61);
+        assert!(has(&rt, cursor), "blink on");
+    }
+}
+
+#[test]
+fn cursor_blink_keeps_split_focus_and_stops_when_disabled() {
+    let (mut ws, _host) = tabbed_workspace("split");
+    let (sender, _sent) = flume::unbounded();
+    framed_terminal(&mut ws, "block:b", &sender, b"$ ");
+    framed_terminal(&mut ws, "block:c", &sender, b"Agent> ");
+    let mut rt = runtime(ws);
+    let (active, other) = ("gblock:b/cursor", "gblock:c/cursor");
+    rt.set_wall_time(std::time::UNIX_EPOCH);
+    rt.update(|s, _| s.settings.terminal.cursor_blink = true);
+    rt.frame(0.01);
+    assert!(element(&rt, active).fill.a > 0.);
+    assert_eq!(element(&rt, other).fill.a, 0.);
+    rt.frame(0.6);
+    assert!(!has(&rt, active) && !has(&rt, other));
+    rt.update(|s, _| s.settings.terminal.cursor_blink = false);
+    rt.frame(0.01);
+    assert!(has(&rt, active) && has(&rt, other));
+    assert!(rt.state.cursor_blink.next_wake().is_none());
+}
+
+#[test]
+fn cursor_blink_only_reveals_a_hidden_cursor_when_requested() {
+    let (mut ws, _host) = tabbed_workspace("single");
+    let (sender, _sent) = flume::unbounded();
+    framed_terminal(&mut ws, "block:a", &sender, b"\x1b[?1049hAgent> \x1b[?25l");
+    let mut rt = runtime(ws);
+    let cursor = "gblock:a/cursor";
+    rt.set_wall_time(std::time::UNIX_EPOCH);
+    rt.update(|s, _| s.settings.terminal.cursor_blink = true);
+    rt.frame(0.01);
+    assert!(!has(&rt, cursor));
+    assert!(rt.state.cursor_blink.next_wake().is_none());
+    rt.update(|s, _| s.settings.terminal.cursor_reveal = true);
+    rt.frame(0.01);
+    assert!(has(&rt, cursor));
+    rt.frame(0.6);
+    assert!(!has(&rt, cursor));
+    rt.frame(0.6);
+    assert!(has(&rt, cursor));
+}
+
+#[test]
+fn cursor_blink_respects_full_cycles_and_bounds() {
+    let clock = term::CursorBlink::default();
+    for (input, cycle) in [
+        (0, 400),
+        (900, 900),
+        (1201, 1201),
+        (1500, 1500),
+        (u32::MAX, 10_000),
+    ] {
+        let config = rex_rune::settings::terminal::TerminalConfig {
+            cursor_blink: true,
+            cursor_blink_ms: input,
+            ..Default::default()
+        };
+        let visible = (cycle + 1) / 2;
+        for (now, off, next) in [
+            (0, false, visible),
+            (visible - 1, false, visible),
+            (visible, true, cycle),
+            (cycle - 1, true, cycle),
+            (cycle, false, cycle + visible),
+        ] {
+            clock.begin(now, &config);
+            assert_eq!(clock.next_wake(), None);
+            assert_eq!(clock.off(), off);
+            assert_eq!(clock.next_wake(), Some(next));
+        }
+    }
+}
+
+#[test]
+fn cursor_blink_cycle_accepts_typed_milliseconds_on_enter_and_blur() {
+    let mut rt = terminal_settings(|s| s.settings.terminal.cursor_blink = true);
+    let key = "cursor-blink-cycle";
+    reveal(&mut rt, key);
+    click(&mut rt, key);
+    assert!(rt.state.blink_cycle_input.is_focused());
+    assert_eq!(rt.state.blink_cycle_input.text(), "1200");
+    let replace = |rt: &mut Runtime<Workspace>, digits: &str| {
+        press(rt, Key::End);
+        for _ in 0..rt.state.blink_cycle_input.text().len() {
+            press(rt, Key::Backspace);
+        }
+        for c in digits.chars() {
+            press(rt, Key::Text(c.to_string()));
+        }
+    };
+    replace(&mut rt, "1500");
+    assert_eq!(rt.state.settings.terminal.cursor_blink_ms, 1200);
+    rt.set_wall_time(std::time::UNIX_EPOCH);
+    press(&mut rt, Key::Enter);
+    let saved = Settings::load(&rt.state.settings_path).unwrap();
+    assert_eq!(saved.terminal.cursor_blink_ms, 1500);
+    rt.frame(0.65);
+    assert!(has(&rt, "cursor-preview-sample/cursor"));
+    rt.frame(0.11);
+    assert!(!has(&rt, "cursor-preview-sample/cursor"));
+    click(&mut rt, key);
+    replace(&mut rt, "900");
+    press(&mut rt, Key::Tab);
+    let saved = Settings::load(&rt.state.settings_path).unwrap();
+    assert_eq!(saved.terminal.cursor_blink_ms, 900);
+    assert!(saved.terminal.cursor_blink);
+}
+
+#[test]
+fn cursor_blink_switch_saves_and_updates_the_preview() {
+    let mut rt = terminal_settings(|_| {});
+    reveal(&mut rt, "cursor-blink");
+    rt.set_wall_time(std::time::UNIX_EPOCH);
+    rt.update(|_, tx| tx.focus("cursor-blink", true));
+    rt.frame(0.01);
+    press(&mut rt, Key::Text(" ".into()));
+    assert!(rt.state.settings.terminal.cursor_blink);
+    let key = "cursor-preview-sample/cursor";
+    let before = rect(&rt, key);
+    rt.frame(0.6);
+    assert!(!has(&rt, key));
+    rt.frame(0.6);
+    assert_eq!(rect(&rt, key), before);
+    flip(&mut rt, "cursor-reveal");
+    let saved = Settings::load(&rt.state.settings_path).unwrap();
+    assert!(saved.terminal.cursor_blink && saved.terminal.cursor_reveal);
+}
+
+#[test]
 fn force_style_draws_the_chosen_cursor_over_a_programs_own() {
     let (mut ws, _host) = tabbed_workspace("single");
     let (sender, _sent) = flume::unbounded();
@@ -1330,6 +1480,9 @@ fn terminal_controls_are_indexed_and_reachable_at_minimum_size() {
             ),
             ("osc 11", "Keep program backgrounds", "program-background"),
             ("cursor style", "Cursor style", "cursor-style"),
+            ("cursor blink", "Force cursor blink", "cursor-blink"),
+            ("blink cycle", "Blink cycle", "cursor-blink-cycle"),
+            ("hidden cursor", "Show hidden cursor", "cursor-reveal"),
             ("force style", "Force style", "cursor-force"),
             (
                 "copy on selection",

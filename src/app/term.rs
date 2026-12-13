@@ -1836,11 +1836,48 @@ fn image_el(
     )
 }
 
-pub struct GridLook {
+/// One phase for all panes and the preview. Only a cursor actually in this view
+/// requests the next rebuild. Rune drops the wake when the view stops requesting it.
+#[derive(Default)]
+pub struct CursorBlink {
+    hidden: std::cell::Cell<bool>,
+    next: std::cell::Cell<i64>,
+    requested: std::cell::Cell<bool>,
+}
+
+impl CursorBlink {
+    pub fn begin(&self, now: i64, config: &TerminalConfig) {
+        self.requested.set(false);
+        if !config.cursor_blink {
+            return;
+        }
+        let cycle = i64::from(config.blink_cycle_ms());
+        let elapsed = now.rem_euclid(cycle);
+        // Keep odd-length cycles exact by giving the visible phase the extra millisecond.
+        let visible = (cycle + 1) / 2;
+        let hidden = elapsed >= visible;
+        self.hidden.set(hidden);
+        let boundary = if hidden { cycle } else { visible };
+        self.next.set(now + (boundary - elapsed));
+    }
+
+    pub fn off(&self) -> bool {
+        self.requested.set(true);
+        self.hidden.get()
+    }
+
+    pub fn next_wake(&self) -> Option<i64> {
+        self.requested.get().then(|| self.next.get())
+    }
+}
+
+pub struct GridLook<'a> {
     pub cursor: Option<CursorLook>,
     /// The shape the pane with the keyboard draws whatever its program asked for (Force
     /// style); none draws the frame's own.
     pub cursor_force: Option<CursorShape>,
+    pub blink: Option<&'a CursorBlink>,
+    pub reveal_cursor: bool,
     /// The terminal owns the input method when this is set, even without a visible cursor.
     pub ime: Option<rune::OptionAsAlt>,
     pub colors: TermColors,
@@ -1929,7 +1966,7 @@ impl Term {
 }
 
 /// The visible rows of `term`'s frame, each memoized by its content.
-pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook) -> El {
+pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook<'_>) -> El {
     let (cw, ch) = m.cell;
     let ime_anchor = |x, y, mode| {
         el().key(format!("{key}/ime"))
@@ -1973,7 +2010,11 @@ pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook) -> El {
             .copy
             .map(|view| view.cursor)
             .or_else(|| echo_overlay.as_ref().map(|ov| ov.cursor))
-            .or(frame.cursor)
+            .or(if look.reveal_cursor {
+                frame.cursor_at
+            } else {
+                frame.cursor
+            })
     });
     // The terminal owns the selection, so only its own rows are drawn. Guessing the range
     // from the pointer between two of its frames meant a second engine with its own rule:
@@ -2156,6 +2197,7 @@ pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook) -> El {
         if let Some(cursor_look) = look.cursor
             && (y as usize) >= start
             && (y as usize) < start + visible
+            && !look.blink.is_some_and(CursorBlink::off)
         {
             let (px, py) = (x as f32 * cw, (y as usize - start) as f32 * ch);
             let width = if view.wide { 2. * cw } else { cw };
@@ -2199,10 +2241,11 @@ pub fn grid(key: &str, term: &Term, m: &Metrics, look: GridLook) -> El {
                 }
             }
         }
-    } else if let Some((x, y)) = echo_overlay.as_ref().map(|ov| ov.cursor).or(frame.cursor)
+    } else if let Some((x, y)) = visible_cursor
         && let Some(cursor_look) = look.cursor
         && (y as usize) >= start
         && (y as usize) < start + visible
+        && !look.blink.is_some_and(CursorBlink::off)
     {
         let (px, py) = (x as f32 * cw, (y as usize - start) as f32 * ch);
         let cell = echo_overlay
@@ -2431,6 +2474,8 @@ mod tests {
             let look = GridLook {
                 cursor: None,
                 cursor_force: None,
+                blink: None,
+                reveal_cursor: false,
                 ime: None,
                 colors: TermColors::default(),
             };
@@ -2801,6 +2846,8 @@ mod tests {
         let look = GridLook {
             cursor: None,
             cursor_force: None,
+            blink: None,
+            reveal_cursor: false,
             ime: None,
             colors: TermColors::default(),
         };
@@ -3066,6 +3113,8 @@ mod tests {
             let look = GridLook {
                 cursor: None,
                 cursor_force: None,
+                blink: None,
+                reveal_cursor: false,
                 ime: None,
                 colors: TermColors::default(),
             };
@@ -3220,6 +3269,8 @@ mod tests {
             let look = GridLook {
                 cursor: None,
                 cursor_force: None,
+                blink: None,
+                reveal_cursor: false,
                 ime: None,
                 colors: TermColors::default(),
             };
@@ -3425,6 +3476,8 @@ mod tests {
             let look = GridLook {
                 cursor: Some(CursorLook::Block),
                 cursor_force: None,
+                blink: None,
+                reveal_cursor: false,
                 ime: None,
                 colors: s.colors,
             };
@@ -3526,6 +3579,8 @@ mod tests {
             let look = GridLook {
                 cursor: s.cursor,
                 cursor_force: None,
+                blink: None,
+                reveal_cursor: false,
                 ime: s.ime.then_some(rune::OptionAsAlt::None),
                 colors: TermColors::default(),
             };

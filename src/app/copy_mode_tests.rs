@@ -1644,6 +1644,21 @@ fn cursor_rendering_wide_cells_hollow_focus_narrow_bar_hidden_toolbar_and_title_
         "copy cursor sprite must align with cursor at py, not y=0: sprite={sprite_layer:?} cursor={sprite_cursor:?}"
     );
 
+    // Blink both the copy cursor and its recoloured sprite, never the hardware cursor.
+    rt.set_wall_time(std::time::UNIX_EPOCH);
+    rt.update(|s, _| s.settings.terminal.cursor_blink = true);
+    rt.frame(0.61);
+    for key in ["cursor", "copy-cursor", "copy-cursor-sprite"] {
+        assert!(rect_of(&rt, &format!("gblock:a/{key}")).is_none());
+    }
+    rt.frame(0.6);
+    assert_eq!(rect_of(&rt, "gblock:a/copy-cursor"), Some(sprite_cursor));
+    assert_eq!(
+        rect_of(&rt, "gblock:a/copy-cursor-sprite"),
+        Some(sprite_layer)
+    );
+    rt.update(|s, _| s.settings.terminal.cursor_blink = false);
+
     // Window blur keeps copy cursor element rendered (hollow outline).
     rt.update(|s, _| s.window_focus(false));
     rt.frame(1. / 60.);

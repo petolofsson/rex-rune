@@ -514,9 +514,24 @@ declared theme's background.
 
 ## Terminal display, selection and fonts
 
-Headed cards include steady typography, cursor and selection previews. Cursor
+Headed cards include typography, cursor and selection previews. Cursor
 style chooses Block, Bar or Underline as the local default; explicit program
-requests win unless **Force style** is on. **Copy on selection** and **Primary
+requests win unless **Force style** is on.
+
+**Force cursor blink** (`terminal.cursor_blink`) makes cursors blink together in
+all visible panes, in copy mode and in the preview, even if a program requests a
+steady cursor.
+
+**Blink cycle** (`terminal.cursor_blink_ms`) sets one full cycle in milliseconds.
+Type a whole number from 400 to 10,000 and press Enter or leave the field to
+apply it. The default is 1200 ms, with 600 ms visible and 600 ms hidden.
+
+**Show hidden cursor** (`terminal.cursor_reveal`) also draws a cursor
+when a program hides it. Some agents and editors draw their own prompt, so the
+reported cursor can appear elsewhere or alongside a second cursor. Both switches
+default off and work independently.
+
+**Copy on selection** and **Primary
 selection** work as described in [Terminal, search, selection and
 clipboard](terminal.md#selection-and-local-history); both default off. Selection
 foreground/background each offer Theme, Cell foreground and Cell background; equal

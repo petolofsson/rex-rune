@@ -700,7 +700,7 @@ impl Renderer {
             cursor_at,
             prompt_anchor: false,
             cursor_color: snapshot.cursor_color()?.map(rgb).unwrap_or(fg),
-            // Blinking is ignored: terminal content never animates.
+            // The client controls blinking independently of the program's shape request.
             cursor_shape: match snapshot.cursor_visual_style()? {
                 CursorVisualStyle::Bar => CursorShape::Bar,
                 CursorVisualStyle::Underline => CursorShape::Underline,

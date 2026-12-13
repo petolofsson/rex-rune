@@ -134,6 +134,7 @@ fn resize_band(e: ResizeEdge) -> El {
 
 pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     set_palette(s.chrome.palette.clone());
+    s.cursor_blink.begin(cx.unix_ms(), &s.settings.terminal);
     let scale = s.ui_scale();
     let viewport = s.viewport.map(|v| v / scale);
     let maximized = cx.is_maximized();
@@ -324,6 +325,9 @@ pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         for edge in bands {
             window = window.child(resize_band(edge));
         }
+    }
+    if let Some(next) = s.cursor_blink.next_wake() {
+        cx.wake_at_unix(next);
     }
     window
 }

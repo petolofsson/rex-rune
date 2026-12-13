@@ -131,7 +131,7 @@ pub fn mono_footnote(words: impl Into<String>) -> El {
         .px(INSET)
 }
 
-/// A steady terminal sample inset inside a card. Wide samples clip at the well's edge;
+/// A terminal sample inset inside a card. Wide samples clip at the well's edge;
 /// the height follows the terminal font, without changing its metrics.
 pub fn preview_well(key: &str, label: &str, ground: u32, height: f32, content: El) -> El {
     row().w_full().padding(6.).child(
