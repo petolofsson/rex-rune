@@ -573,3 +573,72 @@ fn tab_numbers_show_only_when_enabled_and_precede_the_name() {
     assert!(has(&rt, "tab-number:extra-0"));
     assert!(element(&rt, "tab-number:extra-0").rect[0] < element(&rt, "tab-name:extra-0").rect[0]);
 }
+
+#[test]
+fn selected_tab_follows_title_changes_until_scrolled_away() {
+    for (width, pinned) in [(1024., false), (640., false), (1024., true)] {
+        let (mut ws, _host) = tabbed_workspace("single");
+        extra_tabs(&mut ws);
+        let view = ws.hosts[0].model.views.get_mut("s").unwrap();
+        for (i, tab) in view.windows.iter_mut().enumerate() {
+            tab.label = Some(format!("T{i}"));
+        }
+        view.active_window_id = Some("extra-7".into());
+        let key = if pinned {
+            ws.settings.experimental.multi_server_workspaces = true;
+            for id in [
+                "single", "split", "extra-0", "extra-1", "extra-2", "extra-3", "extra-7",
+            ] {
+                ws.toggle_pin(&ws.tab_target(0, "s", id).unwrap());
+            }
+            "pinned-tab:6"
+        } else {
+            "tab:extra-7"
+        };
+        if width == 640. {
+            download(&mut ws);
+        }
+        let (sender, _sent) = flume::unbounded();
+        framed_terminal(&mut ws, "block:a", &sender, b"example");
+        let mut rt = polled_runtime_at(ws, (width, 480.));
+        let settle = |rt: &mut Runtime<Workspace>| {
+            for _ in 0..60 {
+                rt.frame(1. / 60.);
+            }
+        };
+        let in_view = |rt: &Runtime<Workspace>| {
+            let tab = element(rt, key);
+            let room = rect(rt, "tabs")[2];
+            assert!(
+                (tab.visible[2] - tab.rect[2].min(room)).abs() < 1.,
+                "{key} at {width}: {:?}, visible {:?}, room {room}",
+                tab.rect,
+                tab.visible
+            );
+        };
+        settle(&mut rt);
+        in_view(&rt);
+        ctrl_shift(&mut rt, 'f');
+        let focus = focused(&rt).unwrap();
+        assert!(focus.contains("search-field:block:a"));
+        let rename = |rt: &mut Runtime<Workspace>, index: usize, title: &str| {
+            rt.update(|s, _| {
+                let view = s.hosts[0].model.views.get_mut("s").unwrap();
+                view.windows[index].label = Some(title.into());
+            });
+            settle(rt);
+        };
+        rename(&mut rt, 0, "Building example project 0");
+        in_view(&rt);
+        rename(&mut rt, 9, "Running integration tests");
+        in_view(&rt);
+        assert_eq!(focused(&rt).as_ref(), Some(&focus));
+
+        click(&mut rt, "previous-tabs");
+        settle(&mut rt);
+        let offset = rt.state.tab_strip.pos.get()[0];
+        assert!(element(&rt, key).visible[2] < rect(&rt, key)[2]);
+        rename(&mut rt, 1, "Another long project title");
+        assert_eq!(rt.state.tab_strip.pos.get()[0], offset);
+    }
+}

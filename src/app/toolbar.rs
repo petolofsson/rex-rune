@@ -402,7 +402,7 @@ pub(super) fn tab_track(s: &Workspace, track: f32, pill: f32) -> El {
                     .shrink(),
             );
         if active {
-            item = item
+            item = tab_rail::follow_selected(item, None, format!("pinned-tab:{index}"))
                 .fill(rgb(p.surface_active_tab))
                 .border(1., border_strong());
         } else {
@@ -442,7 +442,7 @@ pub(super) fn tab_track(s: &Workspace, track: f32, pill: f32) -> El {
     let mut strip = s
         .tab_strip
         .scroller(row().key("tabs").min_w(0.).shrink().h(pill), overflow)
-        .on_layout(|s: &mut Workspace, r| s.tab_strip.viewport = r[2])
+        .on_layout(|s: &mut Workspace, r| s.tab_strip.viewport = r)
         .child(names);
     strip = s.rearrange.measure_rail(strip, super::drag::Rail::Toolbar);
     let mut track = row()

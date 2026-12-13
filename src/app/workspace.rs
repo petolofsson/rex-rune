@@ -288,7 +288,8 @@ pub struct Workspace {
 #[derive(Clone, Debug)]
 pub struct TabStrip {
     pub room: f32,
-    pub viewport: f32,
+    pub viewport: [f32; 4],
+    pub selected_edges: Option<[f32; 2]>,
     pub content: f32,
     pub pos: rune::Live<[f32; 2]>,
     pub fade: [rune::Live<f32>; 2],
@@ -298,7 +299,8 @@ impl Default for TabStrip {
     fn default() -> Self {
         Self {
             room: 0.,
-            viewport: 0.,
+            viewport: [0.; 4],
+            selected_edges: None,
             content: 0.,
             pos: rune::Live::new([0.; 2]),
             fade: [rune::Live::new(0.35), rune::Live::new(1.)],

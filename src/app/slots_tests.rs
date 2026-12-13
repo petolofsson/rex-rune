@@ -2544,7 +2544,7 @@ fn lone_slot_tabs_keep_their_host_and_actions_with_pins_and_sidebar_rows() {
 }
 
 #[test]
-fn only_the_changed_slot_reveals_its_tab_after_resize_or_reorder() {
+fn only_the_changed_slot_reveals_its_tab_after_rename_resize_or_reorder() {
     let (mut ws, _rx) = two_hosts(true, (1280., 720.));
     for index in 0..2 {
         ws.hosts[index].model.views.insert(
@@ -2585,6 +2585,13 @@ fn only_the_changed_slot_reveals_its_tab_after_resize_or_reorder() {
             "tab {x} + {w}, rail {start} + {room}"
         );
     };
+    in_view(&rt);
+    rt.update(|s, _| {
+        let view = s.hosts[0].model.views.get_mut("s0").unwrap();
+        view.windows[0].label = Some("Building example project".into());
+    });
+    settle(&mut rt);
+    assert_eq!(offset(&rt), before, "renaming only affects its own slot");
     in_view(&rt);
     rt.update(|s, _| {
         s.slots.tree.set_ratio(1, 0.38);

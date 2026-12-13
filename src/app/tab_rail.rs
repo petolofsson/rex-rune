@@ -350,9 +350,41 @@ fn append_tabs(s: &Workspace, cx: SlotCtx<'_>, mut names: El) -> (El, f32, f32) 
         if s.tab_targeted(cx.host, id) {
             e = e.child(target_ring(id, radius).key(key("tab-target")));
         }
+        if active {
+            e = follow_selected(e, slot, key("tab"));
+        }
         names = names.child(handle(s, cx, session, id, e));
     }
     (names, floors, reserved)
+}
+
+/// Keep a visible selection in view when a title or status changes the layout.
+/// Compare both layouts at the current scroll offset so paging away still works.
+pub(super) fn follow_selected(tab: El, slot: Option<SlotId>, key: String) -> El {
+    tab.on_layout_tx(move |s: &mut Workspace, [x, _, width, _], tx| {
+        let rail = match slot {
+            Some(id) => {
+                let Some(slot) = s.slots.get_mut(id) else {
+                    return;
+                };
+                &mut slot.rail
+            }
+            None => &mut s.tab_strip,
+        };
+        let offset = rail.pos.get()[0];
+        let left = x - rail.viewport[0] + offset;
+        let edges = [left, left + width];
+        let visible = |[start, end]: [f32; 2]| {
+            // A narrow strip can show only part of a wide tab.
+            let room = rail.viewport[2];
+            end.min(offset + room) - start.max(offset) >= (end - start).min(room) - 0.5
+        };
+        if rail.selected_edges.replace(edges).is_some_and(visible) && !visible(edges) {
+            tx.scroll_into_view(key.clone());
+        } else {
+            tx.live_only();
+        }
+    })
 }
 
 impl TabStrip {
@@ -377,7 +409,8 @@ impl TabStrip {
     }
 
     pub fn step(&self, key: &str, direction: i32, tx: &mut Tx) {
-        let step = (self.viewport * 0.6).max(80.).min(self.viewport);
+        let width = self.viewport[2];
+        let step = (width * 0.6).max(80.).min(width);
         let [offset, max] = self.pos.get();
         tx.scroll_to_x(key, (offset + step * direction as f32).clamp(0., max));
     }
@@ -425,7 +458,7 @@ pub(super) fn slot_tabs(s: &Workspace, cx: SlotCtx<'_>, id: SlotId) -> (El, f32)
         )
         .on_layout(move |s: &mut Workspace, r| {
             if let Some(slot) = s.slots.get_mut(id) {
-                slot.rail.viewport = r[2];
+                slot.rail.viewport = r;
             }
         });
     let mut minimum = if cx.area[2] < super::slots::FLOOR {
