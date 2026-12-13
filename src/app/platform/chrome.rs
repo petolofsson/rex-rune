@@ -17,6 +17,9 @@ pub mod buttons;
 /// edge resize on macOS).
 pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
 
+/// Linux uses a borderless surface. Leave other platforms' window shapes alone.
+pub const ROUND_WINDOW: bool = cfg!(target_os = "linux");
+
 /// Whether Rex's toolbar is the window's title bar ([`TITLEBAR`]): one row with the traffic
 /// lights at its leading end and no native title, as in Rex for macOS.
 pub const UNIFIED: bool = cfg!(target_os = "macos");

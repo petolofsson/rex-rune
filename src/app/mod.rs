@@ -154,14 +154,24 @@ pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     // Device pixels per point, so terminal box drawing lands on whole pixels.
     let mut toasts = dialogs::toasts(s, viewport);
     body = body.child(panes::area(s, cx.env().scale * scale, &mut toasts));
+    let rounded = platform::chrome::ROUND_WINDOW
+        && s.own_frame
+        && s.settings.interface.rounded_window_corners
+        && !maximized
+        && !full_screen
+        && !cx.tiled_edges().is_some_and(|edges| edges.any());
     let mut root = el()
         .key("root")
         .absolute(0., 0.)
         .size(viewport[0], viewport[1])
         .origin(0., 0.)
         .scale(scale)
-        .scale_motion(STILL)
-        .fill(rgb(ground()));
+        .scale_motion(STILL);
+    // The window already paints the background. Painting it twice makes the
+    // antialiased edge more opaque where the two clipped fills overlap.
+    if !rounded {
+        root = root.fill(rgb(ground()));
+    }
     root = root.child(
         col()
             .absolute(0., 0.)
@@ -289,6 +299,10 @@ pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 })
         }))
         .child(root);
+    if rounded {
+        // Clip outside the interface zoom. Rune keeps rectangular resize targets.
+        window = window.continuous_corners().clip_rounded(10.);
+    }
     let hover =
         s.settings.interface.toolbar == rex_rune::settings::interface::ToolbarBehavior::OnHover;
     if hover {
@@ -489,6 +503,7 @@ pub fn run(
         None => Settings::load_default()?,
     };
     let size = options.startup_size(&settings);
+    let transparent = platform::chrome::ROUND_WINDOW && settings.interface.rounded_window_corners;
     let (family, fallbacks) = options.fonts(&settings);
     let fonts = fonts::launch(family, fallbacks);
     // Before any window exists: Rune keeps the first id it is given.
@@ -546,6 +561,7 @@ pub fn run(
         .window_options(
             rune::WindowOptions::default()
                 .borderless(platform::chrome::OWN_FRAME)
+                .transparent(transparent)
                 .min_size((640., 480.)),
         )
         .on_ime(input::on_ime)

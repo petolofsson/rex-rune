@@ -514,6 +514,116 @@ fn assert_tab_in_view(rt: &Runtime<Workspace>, tab: &str, note: &str) {
 }
 
 #[test]
+fn rounded_window_corners_follow_the_frame_and_keep_resize_targets() {
+    if !crate::app::platform::chrome::ROUND_WINDOW {
+        return;
+    }
+    let mut rt = window("appmenu:minimize,maximize,close", (640., 480.));
+    let clipped = |rt: &Runtime<Workspace>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("window"))
+            .unwrap()
+            .clips
+    };
+    let targets = bands(&rt);
+    assert!(!clipped(&rt));
+    rt.update(|s, _| s.settings.interface.rounded_window_corners = true);
+    settle(&mut rt);
+    assert!(clipped(&rt));
+    assert_eq!(bands(&rt), targets);
+    assert_eq!(drawn(&rt), WINDOW);
+    rt.set_maximized(true);
+    settle(&mut rt);
+    assert!(!clipped(&rt));
+    rt.set_maximized(false);
+    rt.set_full_screen(true);
+    settle(&mut rt);
+    assert!(!clipped(&rt));
+    rt.set_full_screen(false);
+    rt.set_window_manager_state(
+        WindowManagerState::default()
+            .with_tiled_edges(Some(rune::TiledEdges::new(false, false, false, true))),
+    );
+    settle(&mut rt);
+    assert!(!clipped(&rt));
+    rt.set_window_manager_state(WindowManagerState::default());
+    settle(&mut rt);
+    assert!(clipped(&rt));
+}
+
+#[test]
+#[ignore = "run individually with REX_TEST_SNAP_DIR"]
+fn rounded_window_corners_draw() {
+    if !crate::app::platform::chrome::ROUND_WINDOW {
+        return;
+    }
+    let mut camera = Camera::new().expect("REX_TEST_SNAP_DIR");
+    let fonts = crate::app::fonts::load("IBM Plex Mono", &[]);
+    let _families = rune::text::with_families("Inter", "IBM Plex Mono");
+    let (mut ws, _host) = tabbed_workspace("split");
+    ws.window_buttons = ButtonLayout::parse("appmenu:minimize,maximize,close");
+    let (sender, _sent) = flume::unbounded();
+    framed_terminal(
+        &mut ws,
+        "block:b",
+        &sender,
+        b"$ cargo test\r\n3 passed, 0 failed\r\n\r\n$ ",
+    );
+    framed_terminal(
+        &mut ws,
+        "block:c",
+        &sender,
+        b"$ cargo run\r\n\r\nListening on localhost:8080",
+    );
+    let mut rt = Runtime::with_text(
+        ws,
+        view,
+        (960., 640.),
+        Env::new(true, 1.),
+        rune::text::TextSystem::new(fonts.files, fonts.families),
+    );
+    settle(&mut rt);
+    let square = camera.snap(&mut rt, "square");
+    // Headless Rune has no native surface to reconfigure.
+    rt.set_transparent(true);
+    rt.update(|s, _| s.settings.interface.rounded_window_corners = true);
+    settle(&mut rt);
+    let rounded = camera.snap(&mut rt, "rounded");
+    for (i, pixel) in rounded.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (i % 960, i / 960);
+        assert_eq!(square[4 * i + 3], 255);
+        if (x == 0 || x == 959) && (y == 0 || y == 639) {
+            assert_eq!(pixel[3], 0);
+        } else if (16..944).contains(&x) || (16..624).contains(&y) {
+            // The continuous curve eases into each edge over about 1.53 radii.
+            assert_eq!(pixel[3], 255, "{x}, {y}");
+        }
+    }
+    // At 1x, sample both ends of each horizontal edge. Allow rounding
+    // differences across GPUs, but catch a circular clip or a second fill.
+    for y in [0_usize, 639] {
+        for right in [false, true] {
+            let alpha = |offset: usize| {
+                let x = if right { 959 - offset } else { offset };
+                rounded[4 * (y * 960 + x) + 3]
+            };
+            assert_eq!(alpha(5), 0);
+            assert!((40..=105).contains(&alpha(6)));
+            assert!(alpha(6) < alpha(7) && alpha(7) < alpha(8));
+            assert!((210..=245).contains(&alpha(9)));
+        }
+    }
+    rt.update(|s, tx| {
+        s.perform(Intent::Settings, tx);
+        s.open_section(crate::app::panel::SettingsSection::Interface);
+    });
+    settle(&mut rt);
+    let settings = camera.snap(&mut rt, "rounded-settings");
+    assert_eq!(settings[3], 0);
+}
+
+#[test]
 fn a_layout_change_reveals_the_active_tab_in_its_narrower_strip() {
     for layout in [
         "appmenu:minimize,maximize,close",
