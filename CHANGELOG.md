@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Context menus close when you switch to another app. When you return, you can type in the terminal without pressing Escape first. Rename drafts and confirmation dialogs stay open.
 - Rex Rune can now connect to SSH gateways that accept Rex commands but have no shell. It asks Rex for the socket without starting a server and can keep the connection open without running a remote command. Thanks to [@bilby91](https://github.com/bilby91) for the fix ([#364](https://github.com/shuv1337/rex-rune/issues/364)).
 
 ## 0.20.0 - 2026-12-12

@@ -86,6 +86,73 @@ fn choose(rt: &mut Runtime<Workspace>, label: &str) {
 }
 
 #[test]
+fn window_focus_loss_dismisses_context_menus_and_returns_keys_to_the_terminal() {
+    let (mut ws, host) = three_tabs("a");
+    let (sender, pty) = flume::unbounded();
+    super::pane_verb_tests::framed_terminal(&mut ws, "block:a", &sender, b"$ ");
+    let mut rt = runtime(ws);
+    rt.window_focus(true);
+    for key in ["tab:b", "identity", "grid:block:a"] {
+        secondary_click(&mut rt, key);
+        assert!(has(&rt, "menu-surface"), "{key}");
+        press(&mut rt, Key::Down);
+        rt.window_focus(false);
+        rt.frame(1. / 60.);
+        assert!(rt.state.panel.is_none(), "{key}");
+        rt.window_focus(true);
+        rt.frame(1. / 60.);
+        assert!(!has(&rt, "menu-surface"), "{key}");
+        assert!(!has(&rt, "tab-target:b"));
+        assert!(!rt.state.tab_muted(0, "b"));
+        assert!(requests(&host).is_empty());
+        assert!(sent_keys(&pty).is_empty());
+        press(&mut rt, Key::Enter);
+        let keys = sent_keys(&pty);
+        assert_eq!(keys.len(), 1, "{key}");
+        assert_eq!(keys[0]["key"], "enter", "{key}");
+        assert_eq!(keys[0]["action"], "press", "{key}");
+    }
+}
+
+#[test]
+fn window_focus_loss_keeps_a_rename_draft_confirmation_and_settings() {
+    let (ws, host) = three_tabs("a");
+    let mut rt = runtime(ws);
+    rt.window_focus(true);
+    let switch_apps = |rt: &mut Runtime<Workspace>| {
+        rt.window_focus(false);
+        rt.frame(1. / 60.);
+        rt.window_focus(true);
+        rt.frame(1. / 60.);
+    };
+
+    secondary_click(&mut rt, "tab:b");
+    choose(&mut rt, "Rename tab…");
+    press(&mut rt, Key::Text("x".into()));
+    switch_apps(&mut rt);
+    press(&mut rt, Key::Text("y".into()));
+    assert_eq!(rt.state.panel.as_ref().unwrap().inputs[0].text, "xy");
+    press(&mut rt, Key::Escape);
+
+    secondary_click(&mut rt, "tab:b");
+    choose(&mut rt, "Close tab…");
+    switch_apps(&mut rt);
+    assert!(matches!(
+        rt.state.panel.as_ref().unwrap().kind,
+        PanelKind::Confirm { .. }
+    ));
+    press(&mut rt, Key::Escape);
+    assert!(requests(&host).is_empty());
+
+    rt.update(|s, tx| s.perform(Intent::Settings, tx));
+    switch_apps(&mut rt);
+    assert!(matches!(
+        rt.state.panel.as_ref().unwrap().kind,
+        PanelKind::Settings
+    ));
+}
+
+#[test]
 fn the_tab_menu_groups_its_actions_and_ends_with_close() {
     let (ws, _rx) = three_tabs("a");
     let mut rt = runtime(ws);

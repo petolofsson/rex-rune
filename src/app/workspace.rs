@@ -1218,6 +1218,9 @@ impl Workspace {
             self.pane_follow.forget();
         }
         if !focused {
+            if self.panel.as_ref().is_some_and(Panel::is_context_menu) {
+                self.cancel_panel_quiet();
+            }
             self.cancel_layer_drag();
             self.cancel_slot_drag();
             self.cancel_rearrange();
