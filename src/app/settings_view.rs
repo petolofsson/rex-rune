@@ -8,7 +8,8 @@ use super::{
     settings_kit::{
         INSET, NAV_WIDTH, PANEL_HEIGHT, PANEL_WIDTH, Segment, button, card, disclosure, footnote,
         page, row_frame, section, section_with_action, segment_width, segmented_fixed, select_row,
-        select_row_with_notes, setting, setting_wide, stepper, theme_popup, unavailable,
+        select_row_with_notes, setting, setting_stacked, setting_wide, stepper, theme_popup,
+        unavailable,
     },
     theme::*,
     widgets::{Pill, glyph},
@@ -16,7 +17,7 @@ use super::{
 };
 use rex_rune::settings::{
     NoticePosition, NotificationsConfig, PaneDensity, PaneHeader, TabPosition,
-    interface::{CloseConfirm, InterfaceConfig, ToolbarBehavior},
+    interface::{AgentSettings, CloseConfirm, IdleTimeout, InterfaceConfig, ToolbarBehavior},
     workspaces::MAX_WORKSPACES,
 };
 use rune::{El, KeyEvent, PointerButton, ScrollPos, ScrollSpec, Tx, col, el, row, text};
@@ -52,11 +53,11 @@ const IF_PROGRAM_CLOSE_FOOTNOTE: &str = "If a program is running is a best-effor
      working or waiting for you. Undo close in Commands brings such a close back for up to 10 \
      minutes. Floating layers always ask. So do servers too old to hold a close that long.";
 
-fn pane_switch(
+fn interface_switch(
     key: &str,
     label: &str,
     on: bool,
-    field: fn(&mut InterfaceConfig) -> &mut bool,
+    field: impl Fn(&mut InterfaceConfig) -> &mut bool + 'static,
 ) -> El {
     Switch::new(on)
         .flat()
@@ -148,6 +149,130 @@ fn appearance(s: &Workspace, percent: i32) -> El {
     section("Appearance", [card(rows), note])
 }
 
+fn tab_position(s: &Workspace) -> El {
+    const OPTIONS: [(TabPosition, &str, &rune::Icon); 4] = [
+        (TabPosition::Top, "Top", &TABS_TOP),
+        (TabPosition::Sidebar, "Sidebar", &SIDEBAR),
+        (TabPosition::ByState, "By state", &BY_STATE),
+        (TabPosition::Agents, "Agents", &AGENT_INBOX),
+    ];
+    let segments = OPTIONS.map(|(_, label, icon)| Segment::new(label).icon(icon));
+    let current = s.settings.tab_position();
+    setting_stacked(
+        "Tab position",
+        "By state groups tabs by activity. Agents lists coding agents across sessions.",
+        segmented_fixed(
+            "tab-position",
+            row_room(s),
+            &segments,
+            OPTIONS.iter().position(|(mode, ..)| *mode == current),
+            |s, i, _| s.set_tab_position(OPTIONS[i].0),
+        ),
+    )
+}
+
+pub(super) const AGENTS_SECTION: &str = "Agents sidebar";
+
+fn agent_settings(s: &Workspace) -> El {
+    use IdleTimeout::*;
+    const TIMEOUTS: [(IdleTimeout, &str); 5] = [
+        (Never, "Never"),
+        (FifteenMinutes, "15 minutes"),
+        (OneHour, "1 hour"),
+        (FourHours, "4 hours"),
+        (OneDay, "1 day"),
+    ];
+    const DENSITIES: [(PaneDensity, &str); 2] = [
+        (PaneDensity::Comfortable, "Comfortable"),
+        (PaneDensity::Compact, "Compact"),
+    ];
+    let a = s.settings.interface.agents;
+    let expanded = s.settings_nav.agents_open;
+    let mut rows = vec![super::settings_kit::disclosure_row(
+        s,
+        "agent-options",
+        "Customize agent cards",
+        "Grouping, appearance and motion in the Agents view.",
+        "",
+        Some(expanded),
+        |s, _| s.settings_nav.agents_open = !s.settings_nav.agents_open,
+    )];
+    if expanded || super::settings_nav::indexing() {
+        let toggle = |key, label, detail, field: fn(&mut AgentSettings) -> &mut bool| {
+            // Read the same field on the snapshot that the switch edits on the live settings.
+            let mut snapshot = a;
+            let on = *field(&mut snapshot);
+            setting(
+                label,
+                detail,
+                interface_switch(key, label, on, move |i| field(&mut i.agents)),
+            )
+        };
+        rows.extend([
+            toggle(
+                "agent-group",
+                "Separate working agents",
+                "Keep working agents at the bottom. Turn off for a single list, latest first.",
+                |a| &mut a.separate_working,
+            ),
+            select_row(
+                "agent-idle",
+                "Hide idle agents after",
+                "Focused agents stay visible. Search still finds hidden agents.",
+                &TIMEOUTS.map(|(_, label)| label),
+                TIMEOUTS
+                    .iter()
+                    .position(|(t, _)| *t == a.hide_idle_after)
+                    .unwrap_or_default(),
+                |s, i, _| {
+                    s.settings.interface.agents.hide_idle_after = TIMEOUTS[i].0;
+                    s.save();
+                },
+            ),
+            select_row(
+                "agent-density",
+                "Card density",
+                "Compact fits more agents in the sidebar.",
+                &DENSITIES.map(|(_, label)| label),
+                DENSITIES
+                    .iter()
+                    .position(|(density, _)| *density == a.density)
+                    .unwrap_or_default(),
+                |s, i, _| {
+                    s.settings.interface.agents.density = DENSITIES[i].0;
+                    s.save();
+                },
+            ),
+            toggle(
+                "agent-borders",
+                "Show card borders",
+                "Turn off to hide borders. The selected card stays highlighted.",
+                |a| &mut a.show_borders,
+            ),
+            toggle("agent-icon", "Show agent icon", "", |a| &mut a.show_icon),
+            toggle("agent-session", "Show session name", "", |a| {
+                &mut a.show_session
+            }),
+            toggle("agent-elapsed", "Show elapsed time", "", |a| {
+                &mut a.show_elapsed
+            }),
+            toggle(
+                "agent-animate",
+                "Animate card movement",
+                "Move cards smoothly when an agent changes state.",
+                |a| &mut a.animate,
+            ),
+            toggle(
+                "agent-flash",
+                "Flash on completion or failure",
+                "Use terminal green for success and red for failure.",
+                |a| &mut a.flash,
+            ),
+        ]);
+    }
+    section(AGENTS_SECTION, [card(rows)])
+}
+
 fn interface(s: &Workspace) -> El {
     let palette = palette();
     let k = palette.kit();
@@ -156,12 +281,7 @@ fn interface(s: &Workspace) -> El {
         Segment::new("Comfortable").icon(&PANES_APART),
         Segment::new("Compact").icon(&PANES_JOINED),
     ];
-    let positions = [
-        Segment::new("Top").icon(&TABS_TOP),
-        Segment::new("Sidebar").icon(&SIDEBAR),
-        Segment::new("By state").icon(&BY_STATE),
-    ];
-    let each = segment_width(densities.iter().chain(&positions));
+    let each = segment_width(densities.iter());
     let corner = match s.settings.notice_position {
         NoticePosition::TopRight => 0,
         NoticePosition::BottomRight => 1,
@@ -278,7 +398,7 @@ fn interface(s: &Workspace) -> El {
                     setting(
                         "Fade inactive pane headers",
                         "For panes without the keyboard.",
-                        pane_switch(
+                        interface_switch(
                             "fade-inactive-headers",
                             "Fade inactive pane headers",
                             s.settings.interface.fade_inactive_pane_headers,
@@ -288,7 +408,7 @@ fn interface(s: &Workspace) -> El {
                     setting(
                         "Fade headers in inactive windows",
                         "While this window is not focused.",
-                        pane_switch(
+                        interface_switch(
                             "fade-headers-inactive-window",
                             "Fade headers in inactive windows",
                             s.settings.interface.fade_pane_headers_in_inactive_window,
@@ -298,7 +418,7 @@ fn interface(s: &Workspace) -> El {
                     setting(
                         "Fade inactive panes",
                         "Dims the terminals of panes without the keyboard.",
-                        pane_switch(
+                        interface_switch(
                             "fade-inactive-panes",
                             "Fade inactive panes",
                             s.settings.interface.fade_inactive_panes,
@@ -308,7 +428,7 @@ fn interface(s: &Workspace) -> El {
                     setting(
                         "Focus follows mouse",
                         "Move the pointer into a pane to focus it.",
-                        pane_switch(
+                        interface_switch(
                             "focus-follows-mouse",
                             "Focus follows mouse",
                             s.settings.interface.focus_follows_mouse,
@@ -337,21 +457,7 @@ fn interface(s: &Workspace) -> El {
                         .build(k)
                         .key("sidebar-switch"),
                 ),
-                setting_wide(
-                    "Tab position",
-                    "Sidebar and By state show tabs in the toolbar when the sidebar is closed.",
-                    segmented_fixed(
-                        "tab-position",
-                        (3. * each).min(row_room(s)),
-                        &positions,
-                        Some(s.settings.tab_position() as usize),
-                        |s, i, _| {
-                            s.set_tab_position(
-                                [TabPosition::Top, TabPosition::Sidebar, TabPosition::ByState][i],
-                            )
-                        },
-                    ),
-                ),
+                tab_position(s),
                 setting(
                     "Show tab icons",
                     "0–5 distinct programs; focused pane first.",
@@ -422,6 +528,7 @@ fn interface(s: &Workspace) -> El {
                 ),
             ])],
         ),
+        agent_settings(s),
         section(
             "Prompts",
             [card([setting(

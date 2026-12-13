@@ -34,6 +34,7 @@ pub enum Intent {
     /// Add to workspace…: the list of workspaces it can go to.
     AddToWorkspaceMenu(super::navigation::Visit),
     ActivityTab(super::notify::NoteTarget),
+    Agent(super::agents::Target),
     Port(super::ports::PortKey),
     /// A named client action shared with the shortcut dispatcher.
     ClientAction(&'static str, Value),
@@ -500,6 +501,7 @@ pub enum PanelKind {
     AddToWorkspace(super::navigation::Visit),
     Activity,
     Terminals,
+    Agents,
     Ports(super::ports::Target),
     ProgramResume(super::program_resume::Target),
     Hosts(String),
@@ -608,10 +610,18 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub(super) fn is_finder(&self) -> bool {
+        matches!(self.kind, PanelKind::Terminals | PanelKind::Agents)
+    }
+
+    pub(super) fn tracks_row(&self) -> bool {
+        self.is_finder() || matches!(self.kind, PanelKind::SlotTarget(_))
+    }
+
     /// A finder row can move between pointer down and release. Give it a
     /// stable key distinct from the same terminal in the rail.
     pub fn entry_key(&self, index: usize, id: Option<&str>) -> String {
-        if matches!(self.kind, PanelKind::Terminals | PanelKind::SlotTarget(_))
+        if self.tracks_row()
             && let Some(id) = id
         {
             return format!("entry:{id}");
@@ -671,6 +681,7 @@ impl Panel {
                 | PanelKind::AddToWorkspace(_)
                 | PanelKind::Activity
                 | PanelKind::Terminals
+                | PanelKind::Agents
                 | PanelKind::Ports(_)
                 | PanelKind::ProgramResume(_)
                 | PanelKind::Hosts(_)
@@ -1171,6 +1182,9 @@ impl Workspace {
         }
         if matches!(panel.kind, PanelKind::Activity) {
             return self.activity_entries(&lower);
+        }
+        if matches!(panel.kind, PanelKind::Agents) {
+            return self.agent_entries(&query);
         }
         if matches!(panel.kind, PanelKind::Terminals) {
             return self.terminal_entries(&query);

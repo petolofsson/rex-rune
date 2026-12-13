@@ -374,10 +374,38 @@ name and tab number. When available, the focused pane's chosen label or the
 app reporting the visible activity comes first, as in **DB checks · Atlas tab 4**.
 Finding these names takes no extra requests.
 
-Closing the sidebar brings back the toolbar tabs and session search. Commands
-offers **List tabs by state** and **List tabs by session** to switch between the
-two sidebar layouts. By state saves `vertical_tabs: true` and `tabs_by_state: true`,
-so older clients show Sidebar. The second key is absent for Top and Sidebar.
+**Tab position → Agents** keeps tabs in the toolbar and shows one card per
+recognized coding agent pane across sessions. Working agents move to the
+bottom. When an agent finishes, fails, rests or needs input, it moves to the
+top, newest change first. A successful result flashes green once and a failure
+flashes red. Muted tabs skip the flash. Reduced motion keeps the labels and
+skips both movement and flashes.
+
+In **Settings → Interface → Agents sidebar**, expand **Customize agent cards**.
+Turn off **Show card borders** to remove outlines while keeping the spacing and
+selected card highlight. **Card density** defaults to Comfortable. Choose
+Compact to fit more cards. The agent icon, session name and elapsed time can
+each be hidden. The status stays visible.
+
+Turn off **Separate working agents** for one list ordered by the latest
+state change. Card movement and result flashes have separate switches.
+**Hide idle agents after** defaults to Never. Choose 15 minutes, 1 hour,
+4 hours or 1 day to hide idle cards. If the program provides no timestamp,
+the timer starts when the client first sees it idle. The focused card stays
+visible. Hidden agents remain searchable and return when their status changes.
+
+Click a card to go to its pane. **Ctrl K** opens **Find an agent** and searches
+across connected machines, including those hidden by the sidebar filter.
+Agents uses the existing activity reports and foreground program information.
+A pane may be missing until Rex identifies its program. Without status or
+progress reports, a recognized agent appears idle. The list sends no extra
+requests and never reads terminal text.
+
+Use **Sessions**, **By state** or **Agents** at the top of the sidebar to
+switch layouts. Closing the sidebar brings back session search. Commands also
+offers **Show agents in sidebar**. By state and Agents both save
+`vertical_tabs: true`, with either `tabs_by_state: true` or `tabs_agents: true`.
+Older clients fall back to Sidebar for layouts they don't recognize.
 See [behavior and checks](parity-2026-11/terminals-by-state.md).
 
 **Number tabs** in Interface → Sidebar and tabs is off by default

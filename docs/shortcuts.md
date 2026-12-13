@@ -22,7 +22,7 @@ program so it can handle its own selection.
 
 | Shortcut | Behavior | Action (and args where required) |
 | --- | --- | --- |
-| Ctrl K | Search sessions across saved hosts, or find a terminal while By state is visible | `session.switch` |
+| Ctrl K | Search sessions across saved hosts. With By state or Agents visible, find a terminal or agent respectively | `session.switch` |
 | Ctrl Shift P | Search commands, sessions and current-session tabs | `client.palette.toggle` |
 | Ctrl Shift N / T | New session on the active host / new tab | `session.new` / `client.tab.new` |
 | Ctrl Shift D / Ctrl Alt D | Split right / down (left, up and best fit have no default key) | `pane.split`, `{"direction":"right"}` / `{"direction":"down"}` |

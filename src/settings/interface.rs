@@ -38,9 +38,66 @@ pub enum CloseConfirm {
     Always,
 }
 
+/// Idle cards can be hidden without ending the program or removing it from search.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdleTimeout {
+    FifteenMinutes,
+    OneHour,
+    FourHours,
+    OneDay,
+    #[default]
+    #[serde(other)]
+    Never,
+}
+
+impl IdleTimeout {
+    pub fn duration(self) -> Option<std::time::Duration> {
+        let minutes = match self {
+            Self::Never => return None,
+            Self::FifteenMinutes => 15,
+            Self::OneHour => 60,
+            Self::FourHours => 240,
+            Self::OneDay => 1440,
+        };
+        Some(std::time::Duration::from_secs(minutes * 60))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentSettings {
+    pub separate_working: bool,
+    pub animate: bool,
+    pub flash: bool,
+    pub show_elapsed: bool,
+    pub show_session: bool,
+    pub show_icon: bool,
+    pub show_borders: bool,
+    pub density: super::PaneDensity,
+    pub hide_idle_after: IdleTimeout,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            separate_working: true,
+            animate: true,
+            flash: true,
+            show_elapsed: true,
+            show_session: true,
+            show_icon: true,
+            show_borders: true,
+            density: super::PaneDensity::Comfortable,
+            hide_idle_after: IdleTimeout::Never,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InterfaceConfig {
+    pub agents: AgentSettings,
     pub toolbar: ToolbarBehavior,
     /// Omit app buttons from the toolbar while keeping tabs and status.
     #[serde(
@@ -91,6 +148,7 @@ impl CloseConfirm {
 impl Default for InterfaceConfig {
     fn default() -> Self {
         Self {
+            agents: AgentSettings::default(),
             toolbar: ToolbarBehavior::default(),
             hide_toolbar_buttons: false,
             close_confirm: CloseConfirm::default(),
@@ -155,6 +213,23 @@ mod tests {
     use super::*;
     use crate::settings::Settings;
     use serde_json::json;
+
+    #[test]
+    fn agent_card_options_default_independently() {
+        let old: InterfaceConfig = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(old.agents, AgentSettings::default());
+        let minimal: InterfaceConfig = serde_json::from_value(json!({
+            "agents": {"show_borders": false, "hide_idle_after": "unknown"}
+        }))
+        .unwrap();
+        assert_eq!(
+            minimal.agents,
+            AgentSettings {
+                show_borders: false,
+                ..Default::default()
+            }
+        );
+    }
 
     #[test]
     fn old_and_unknown_toolbar_settings_keep_the_original_row() {

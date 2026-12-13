@@ -612,6 +612,72 @@ fn a_choice_without_settings_behind_it_closes_and_ignores_a_stale_index() {
 }
 
 #[test]
+fn agent_settings_expand_from_search_and_save_independently() {
+    let mut rt = settings_at(SettingsSection::Interface, 1., (1024., 700.));
+    assert!(!has(&rt, "agent-borders"));
+    rt.update(|s, tx| {
+        s.settings_nav.search.text = "card borders".into();
+        s.settings_search_changed();
+        let hit = s
+            .settings_nav
+            .hits()
+            .iter()
+            .position(|h| h.label == "Show card borders")
+            .unwrap();
+        s.open_settings_hit(hit, tx);
+    });
+    settle(&mut rt);
+    assert!(has(&rt, "settings-found"));
+    click(&mut rt, "agent-borders");
+    settle(&mut rt);
+    let saved = relaunch(&rt.state).settings.interface.agents;
+    assert!(!saved.show_borders);
+    assert!(saved.show_icon && saved.flash && saved.animate);
+    for key in ["agent-density", "agent-idle"] {
+        rt.update(|_, tx| tx.scroll_center(key));
+        settle(&mut rt);
+        click(&mut rt, key);
+        settle(&mut rt);
+        press(&mut rt, Key::Down);
+        press(&mut rt, Key::Enter);
+        settle(&mut rt);
+    }
+    let saved = relaunch(&rt.state).settings.interface.agents;
+    assert_eq!(saved.density, rex_rune::settings::PaneDensity::Compact);
+    assert_eq!(
+        saved.hide_idle_after,
+        rex_rune::settings::interface::IdleTimeout::FifteenMinutes
+    );
+    assert!(!saved.show_borders);
+    rt.update(|_, tx| tx.scroll_center("agent-options"));
+    settle(&mut rt);
+    click(&mut rt, "agent-options");
+    settle(&mut rt);
+    assert!(!has(&rt, "agent-borders"));
+    press(&mut rt, Key::Enter);
+    settle(&mut rt);
+    assert!(has(&rt, "agent-borders"));
+}
+
+#[test]
+#[ignore = "run individually with REX_TEST_SNAP_DIR"]
+fn tab_position_draw() {
+    let mut camera = Camera::new().expect("REX_TEST_SNAP_DIR");
+    let _families = rune::text::with_families("Inter", "IBM Plex Mono");
+    for (name, size) in [("standard", (1220., 860.)), ("minimum", (640., 480.))] {
+        let mut ws = workspace_hosts(2);
+        ws.set_tab_position(rex_rune::settings::TabPosition::Agents);
+        ws.perform(Intent::Settings, &mut rune::Tx::default());
+        ws.open_section(SettingsSection::Interface);
+        let mut rt = super::pane_verb_tests::studio(ws, size, Env::new(true, 1.), true);
+        settle(&mut rt);
+        rt.update(|_, tx| tx.scroll_center("tab-position"));
+        settle(&mut rt);
+        camera.snap(&mut rt, &format!("tab-position-{name}"));
+    }
+}
+
+#[test]
 fn by_state_is_searchable_and_opens_the_rail_even_at_minimum_width() {
     for size in [(640., 480.), (1024., 700.)] {
         let mut rt = settings_at(SettingsSection::Interface, 1., size);
@@ -631,6 +697,40 @@ fn by_state_is_searchable_and_opens_the_rail_even_at_minimum_width() {
         settle(&mut rt);
         let [x, y, w, h] = rect(&rt, "tab-position");
         assert!(x > 0. && x + w <= size.0 && y > 0. && y + h <= size.1);
+        let elements = rt.elements();
+        let detail = elements
+            .iter()
+            .find(|e| {
+                e.text
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("By state groups tabs"))
+            })
+            .unwrap();
+        let label = elements
+            .iter()
+            .find(|e| e.parent == detail.parent && e.text.as_deref() == Some("Tab position"))
+            .unwrap();
+        assert!(
+            !label.text_cut && label.rect[1] + label.rect[3] < y,
+            "label must fit above the selector"
+        );
+        assert!(
+            detail.rect[3] <= 36. && detail.rect[1] + detail.rect[3] < y,
+            "helper must fit above the selector in two lines: {:?}",
+            detail.rect
+        );
+        assert!(
+            elements
+                .iter()
+                .filter(|e| e.path.contains("tab-position"))
+                .all(|e| !e.text_cut)
+        );
+        assert!(
+            close(label.rect[0], x) && close(detail.rect[0], x),
+            "left alignment for {:?}, {:?} and {x}",
+            label.rect,
+            detail.rect
+        );
         let density = rect(&rt, "pane-density");
         assert!(close(x + w, density[0] + density[2]));
         let segment = rt
@@ -639,12 +739,24 @@ fn by_state_is_searchable_and_opens_the_rail_even_at_minimum_width() {
             .find(|e| e.role == "radio" && e.label.as_deref() == Some("By state"))
             .unwrap()
             .rect;
-        assert!(close(segment[0] + segment[2], x + w) && segment[2] >= 110.);
+        let agents = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.role == "radio" && e.label.as_deref() == Some("Agents"))
+            .unwrap()
+            .rect;
+        assert!(close(segment[0] + segment[2], agents[0]) && segment[2] >= 80.);
+        assert!(close(agents[0] + agents[2], x + w));
         rt.pointer_down(segment[0] + 10., y + 12.);
         rt.pointer_up(segment[0] + 10., y + 12.);
         settle(&mut rt);
         assert!(rt.state.by_state());
         assert!(relaunch(&rt.state).by_state());
+        rt.pointer_down(agents[0] + 10., y + 12.);
+        rt.pointer_up(agents[0] + 10., y + 12.);
+        settle(&mut rt);
+        assert!(rt.state.showing_agents());
+        assert!(relaunch(&rt.state).showing_agents());
     }
 }
 
@@ -681,8 +793,8 @@ fn disclosure_rows_and_segments_work_from_the_keyboard() {
     let density = rect(&rt, "pane-density");
     let tabs = rect(&rt, "tab-position");
     assert!(
-        close(density[0] + density[2], tabs[0] + tabs[2]) && close(density[2] / 2., tabs[2] / 3.),
-        "same trailing edge and segment width: {density:?} {tabs:?}"
+        close(density[0] + density[2], tabs[0] + tabs[2]),
+        "same trailing edge: {density:?} {tabs:?}"
     );
     assert!(!rt.state.settings.vertical_tabs);
     // Panes includes two fading switches; the following group may now be below the fold.

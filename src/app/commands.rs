@@ -532,11 +532,11 @@ impl Workspace {
             Command::action(
                 "session.switch",
                 G,
-                if self.by_state() {
-                    "Find a terminal…"
-                } else {
-                    "Switch session…"
-                },
+                format!(
+                    "{}…",
+                    self.sidebar_finder()
+                        .map_or("Switch session", |(_, title)| title)
+                ),
                 "session.switch",
             )
             .keywords("change find go to"),
@@ -637,7 +637,7 @@ impl Workspace {
                 .keywords("kill end")
                 .destructive(),
         ];
-        if self.by_state() {
+        if self.sidebar_finder().is_some() {
             rows.insert(
                 1,
                 Command::new("session.switcher", G, "Switch session…", Intent::Switcher)
@@ -1200,6 +1200,13 @@ impl Workspace {
                 })),
             )
             .keywords("position sidebar terminals sort needs you running done idle"),
+            Command::new(
+                "view.agents",
+                G,
+                "Show agents in sidebar",
+                Intent::Command(Run::TabPosition(TabPosition::Agents)),
+            )
+            .keywords("position coding agents codex claude sessions"),
             Command::new(
                 "view.pane_density",
                 G,

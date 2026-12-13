@@ -16,6 +16,7 @@ pub struct Visit {
 }
 
 pub struct Pending {
+    pub(super) agent: Option<super::agents::Target>,
     pub visit: Visit,
     pub id: u64,
     pub deadline: Instant,
@@ -143,7 +144,11 @@ impl Workspace {
                 Some((id, false)) if id == pending.id => self.cancel_navigation(),
                 // The worker has applied the visit. Even if focus moved meanwhile,
                 // this request is finished, not waiting to time out.
-                Some((id, true)) if id == pending.id => self.navigation.pending = None,
+                Some((id, true)) if id == pending.id => {
+                    if let Some(agent) = self.navigation.pending.take().and_then(|p| p.agent) {
+                        self.focus_agent(agent);
+                    }
+                }
                 // Neither an unrelated notice nor a stale view acknowledges our request.
                 _ => return,
             }
@@ -243,6 +248,7 @@ impl Workspace {
         self.navigation.serial += 1;
         let now = Instant::now();
         self.navigation.pending = Some(Pending {
+            agent: None,
             visit,
             id: self.navigation.serial,
             deadline: now + timeout,
@@ -577,6 +583,7 @@ mod tests {
         assert_eq!(h.entries.len(), 3);
         assert_eq!(h.step(-1), Some(visit("b")));
         h.pending = Some(Pending {
+            agent: None,
             visit: visit("b"),
             id: 1,
             deadline: Instant::now() + TIMEOUT,
@@ -621,6 +628,7 @@ mod tests {
                 }
                 h.cursor = cursor;
                 h.pending = Some(Pending {
+                    agent: None,
                     visit: visit("c"),
                     id: 1,
                     deadline: Instant::now() + TIMEOUT,

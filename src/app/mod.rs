@@ -4,6 +4,7 @@ mod actions;
 mod activity;
 mod activity_chip;
 mod activity_list;
+mod agents;
 mod appearance;
 mod bindings;
 mod commands;

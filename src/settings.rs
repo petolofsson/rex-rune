@@ -84,6 +84,7 @@ pub enum TabPosition {
     Top,
     Sidebar,
     ByState,
+    Agents,
 }
 
 /// The space and decorations around terminal panes.
@@ -379,9 +380,11 @@ pub struct Settings {
     pub window_size: Option<[f32; 2]>,
     pub interface: interface::InterfaceConfig,
     pub vertical_tabs: bool,
-    /// Read the pair through `tab_position`. Older clients see Sidebar.
+    /// Read these flags through `tab_position`. Older clients see Sidebar.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub tabs_by_state: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tabs_agents: bool,
     pub pane_density: PaneDensity,
     pub pane_header: PaneHeader,
     pub pane_padding: f32,
@@ -543,6 +546,7 @@ impl Default for Settings {
             interface: interface::InterfaceConfig::default(),
             vertical_tabs: false,
             tabs_by_state: false,
+            tabs_agents: false,
             pane_density: PaneDensity::default(),
             pane_header: PaneHeader::default(),
             pane_padding: 8.,
@@ -586,6 +590,7 @@ impl Settings {
     pub fn tab_position(&self) -> TabPosition {
         match (self.vertical_tabs, self.tabs_by_state) {
             (false, _) => TabPosition::Top,
+            (true, _) if self.tabs_agents => TabPosition::Agents,
             (true, false) => TabPosition::Sidebar,
             (true, true) => TabPosition::ByState,
         }
@@ -594,6 +599,7 @@ impl Settings {
     pub fn set_tab_position(&mut self, position: TabPosition) {
         self.vertical_tabs = position != TabPosition::Top;
         self.tabs_by_state = position == TabPosition::ByState;
+        self.tabs_agents = position == TabPosition::Agents;
     }
 
     pub fn client_label(&self) -> String {
@@ -1019,9 +1025,9 @@ fn merge_settings(
         }
     }
     merge_object(disk, &base, &next);
-    // One choice in two keys. Otherwise a window picking Sidebar from Top
-    // could keep another window's By state bit (absent in both base and next).
-    const TAB_POSITION: [&str; 2] = ["vertical_tabs", "tabs_by_state"];
+    // One choice in three keys. Otherwise a window picking Sidebar from Top
+    // could keep another window's layout bit (absent in both base and next).
+    const TAB_POSITION: [&str; 3] = ["vertical_tabs", "tabs_by_state", "tabs_agents"];
     if TAB_POSITION
         .iter()
         .any(|key| base.get(*key) != next.get(*key))
@@ -1578,13 +1584,22 @@ mod tests {
     fn tab_position_round_trips_and_older_clients_see_sidebar() {
         let mut settings = Settings::default();
         assert_eq!(settings.tab_position(), TabPosition::Top);
-        for position in [TabPosition::ByState, TabPosition::Sidebar, TabPosition::Top] {
+        for position in [
+            TabPosition::ByState,
+            TabPosition::Agents,
+            TabPosition::Sidebar,
+            TabPosition::Top,
+        ] {
             settings.set_tab_position(position);
             let saved = serde_json::to_value(&settings).unwrap();
             assert_eq!(saved["vertical_tabs"], position != TabPosition::Top);
             assert_eq!(
                 saved.get("tabs_by_state"),
                 (position == TabPosition::ByState).then_some(&Value::Bool(true))
+            );
+            assert_eq!(
+                saved.get("tabs_agents"),
+                (position == TabPosition::Agents).then_some(&Value::Bool(true))
             );
             let back: Settings = serde_json::from_value(saved).unwrap();
             assert_eq!(back.tab_position(), position);
@@ -1595,13 +1610,13 @@ mod tests {
     }
 
     #[test]
-    fn a_window_saving_its_tab_position_writes_both_keys_together() {
+    fn a_window_saving_its_tab_position_writes_all_keys_together() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.json");
         Settings::default().save(&path).unwrap();
         let mut first = Settings::load(&path).unwrap();
         let mut second = Settings::load(&path).unwrap();
-        first.set_tab_position(TabPosition::ByState);
+        first.set_tab_position(TabPosition::Agents);
         first.save_merged(&path).unwrap();
         second.set_tab_position(TabPosition::Sidebar);
         second.save_merged(&path).unwrap();

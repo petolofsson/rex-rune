@@ -1239,7 +1239,9 @@ fn empty_in(s: &Workspace, cx: SlotCtx<'_>) -> El {
             Intent::NewSession,
         )
     } else {
-        let (title, what) = if s.by_state() {
+        let (title, what) = if s.showing_agents() {
+            ("Choose an agent", "an agent")
+        } else if s.by_state() {
             ("Choose a terminal", "a terminal")
         } else {
             ("Choose a session", "a session")

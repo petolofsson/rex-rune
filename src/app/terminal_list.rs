@@ -3,7 +3,7 @@ use super::{
     activity::tab_programs,
     activity_list::{Presentation, elapsed},
     matching,
-    panel::{Entry, Intent, PanelKind},
+    panel::{Entry, Intent, Panel, PanelKind},
     sidebar::{self, host_header},
     tab_icons,
     tabs::{TabAction, muted_mark, number_digits, number_width, tab_number, target_ring},
@@ -23,11 +23,8 @@ pub struct List {
 impl Workspace {
     /// One wake while visible: the next hold to end, or a minute for elapsed labels.
     pub(super) fn poll_terminal_list(&mut self, now: Instant) -> (bool, Option<Duration>) {
-        let finding = self
-            .panel
-            .as_ref()
-            .is_some_and(|p| matches!(p.kind, PanelKind::Terminals));
-        if !self.by_state() && !finding {
+        let finding = self.panel.as_ref().is_some_and(Panel::is_finder);
+        if self.sidebar_finder().is_none() && !finding {
             self.terminal_list.deadline = None;
             return (false, None);
         }
@@ -51,24 +48,31 @@ impl Workspace {
     }
 
     pub fn switch_session_help(&self) -> String {
-        if self.by_state() {
+        if self.sidebar_finder().is_some() {
             "Switch session".into()
         } else {
             self.shortcut_help("Switch session", "session.switch")
         }
     }
 
+    /// Choose the search scope once. A sidebar change must not retarget an open finder.
+    pub(super) fn sidebar_finder(&self) -> Option<(PanelKind, &'static str)> {
+        if self.showing_agents() {
+            Some((PanelKind::Agents, "Find an agent"))
+        } else if self.by_state() {
+            Some((PanelKind::Terminals, "Find a terminal"))
+        } else {
+            None
+        }
+    }
+
     /// The sidebar's search chip, the effective session.switch key and its Commands row.
     pub fn switch_or_find(&mut self) {
-        if !self.by_state() {
+        let Some((kind, title)) = self.sidebar_finder() else {
             self.picker(true);
             return;
-        }
-        self.open_panel(
-            PanelKind::Terminals,
-            "Find a terminal",
-            &[("", "Find a terminal…", "")],
-        );
+        };
+        self.open_panel(kind, title, &[("", &format!("{title}…"), "")]);
     }
 
     /// Search even folded terminals and hosts hidden by the sidebar filter.

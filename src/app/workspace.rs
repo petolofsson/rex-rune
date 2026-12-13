@@ -43,6 +43,7 @@ pub struct HostState {
     pub id: HostId,
     pub connection: HostConnection,
     pub model: HostModel,
+    pub(super) agent_times: super::agents::Tracker,
     pub worker_selected: Option<String>,
     /// The sessions this host's worker was last told to load views of.
     pub prefetch: HashSet<String>,
@@ -653,6 +654,7 @@ impl Workspace {
             keymap_notices: HashSet::new(),
             session_close_checks: HashSet::new(),
             url_opens: Default::default(),
+            agent_times: Default::default(),
         }
     }
 
@@ -1080,6 +1082,7 @@ impl Workspace {
         self.observe_navigation();
         self.ring_bells(index, bells);
         self.track_activity(index);
+        self.track_agents(index, std::time::Instant::now(), tx);
         self.restore_activity_selection(activity_selection);
         self.restore_row_selection();
         self.seed_ports_selection();
@@ -1977,9 +1980,13 @@ impl Workspace {
         );
     }
 
-    /// Both sidebar positions return tabs to the toolbar when the sidebar closes.
+    pub fn showing_agents(&self) -> bool {
+        self.sidebar.is_open() && self.settings.tab_position() == TabPosition::Agents
+    }
+
+    /// Keep ordinary tabs reachable when the rail shows only agents.
     pub fn sidebar_tabs(&self) -> bool {
-        self.settings.vertical_tabs && self.sidebar.is_open()
+        self.settings.vertical_tabs && self.sidebar.is_open() && !self.showing_agents()
     }
 
     pub fn by_state(&self) -> bool {
@@ -2181,6 +2188,7 @@ impl Workspace {
                 self.leave_for_server(tx);
                 self.select(host, id, tx)
             }
+            Intent::Agent(target) => self.choose_agent(target, tx),
             Intent::ActivityTab(target) => self.choose_activity(target, tx),
             Intent::Port(key) => self.use_port(&key, false, tx),
             Intent::InspectProgramResume => {}
@@ -3162,7 +3170,7 @@ impl Workspace {
         } else {
             None
         };
-        let finder = matches!(panel.kind, PanelKind::Terminals);
+        let finder = panel.is_finder();
         self.panel = Some(panel);
         let entries = self.entries();
         let current = finder
@@ -3299,11 +3307,7 @@ impl Workspace {
 
     pub fn navigate_panel(&mut self, delta: isize) {
         let entries = self.entries();
-        if (self.session_inspector_open()
-            || self
-                .panel
-                .as_ref()
-                .is_some_and(|p| matches!(p.kind, PanelKind::Terminals | PanelKind::SlotTarget(_))))
+        if (self.session_inspector_open() || self.panel.as_ref().is_some_and(Panel::tracks_row))
             && let Some((_, id)) = self.panel.as_ref().and_then(|p| p.row.as_ref())
             && !entries.iter().any(|e| e.id.as_deref() == Some(id))
         {
@@ -3350,7 +3354,7 @@ impl Workspace {
         let Some((index, row)) = panel.row.clone() else {
             // The finder can open or receive a query before the first matching
             // tab arrives. Remember it before a later wake can replace it.
-            if matches!(panel.kind, PanelKind::Terminals | PanelKind::SlotTarget(_)) {
+            if panel.tracks_row() {
                 self.select_row(0);
             }
             return;
@@ -3408,7 +3412,7 @@ impl Workspace {
             Some((index, row)) if *index == panel.selected => entries
                 .iter()
                 .position(|entry| entry.id.as_deref() == Some(row.as_str())),
-            _ if matches!(panel.kind, PanelKind::Terminals | PanelKind::SlotTarget(_)) => None,
+            _ if panel.tracks_row() => None,
             _ => Some(panel.selected),
         }
     }

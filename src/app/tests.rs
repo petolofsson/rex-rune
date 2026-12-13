@@ -8,6 +8,8 @@ mod activity_chip_capture_tests;
 mod activity_chip_tests;
 #[path = "activity_list_tests.rs"]
 mod activity_list_tests;
+#[path = "agents_tests.rs"]
+mod agents_sidebar;
 #[path = "alternate_scroll_tests.rs"]
 mod alternate_scroll_tests;
 #[path = "bindings_integration_tests.rs"]
@@ -273,6 +275,7 @@ fn offline_launch(
                 keymap_notices: Default::default(),
                 session_close_checks: Default::default(),
                 url_opens: Default::default(),
+                agent_times: Default::default(),
             });
         },
     );

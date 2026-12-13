@@ -37,7 +37,7 @@ pub struct TabActivity {
     pub progress: Option<TerminalProgress>,
 }
 
-fn blocks(window: &session::Window) -> impl Iterator<Item = &str> + Clone {
+pub(super) fn blocks(window: &session::Window) -> impl Iterator<Item = &str> + Clone {
     window
         .layers
         .iter()
@@ -45,7 +45,7 @@ fn blocks(window: &session::Window) -> impl Iterator<Item = &str> + Clone {
         .filter_map(|b| b.block_id.as_deref())
 }
 
-fn focused_block(window: &session::Window) -> Option<&str> {
+pub(super) fn focused_block(window: &session::Window) -> Option<&str> {
     window
         .focused_block_id
         .as_deref()
@@ -100,7 +100,7 @@ pub(super) fn tab_name_or(
         .unwrap_or_else(fallback)
 }
 
-fn default_pane_label(block: &session::LayerBlock) -> bool {
+pub(super) fn default_pane_label(block: &session::LayerBlock) -> bool {
     block.creator_name.as_deref() == Some(TERMINAL_CREATOR)
         && block.label.as_deref().is_none_or(|l| {
             l.is_empty() || block.flavor.as_deref().and_then(|f| f.rsplit('.').next()) == Some(l)
@@ -209,7 +209,9 @@ pub fn pane_activity(model: &HostModel, block: &str) -> TabActivity {
 /// The record that speaks for a set: the highest state; among equals one that reports
 /// progress, so a percentage doesn't depend on record or pane order; then the one whose state
 /// began last, so the newest task's message speaks, not the one whose id sorts last.
-fn deciding<'a>(records: impl Iterator<Item = &'a StatusRecord>) -> Option<&'a StatusRecord> {
+pub(super) fn deciding<'a>(
+    records: impl Iterator<Item = &'a StatusRecord>,
+) -> Option<&'a StatusRecord> {
     records.max_by(|a, b| {
         (a.state, a.progress.is_some())
             .cmp(&(b.state, b.progress.is_some()))

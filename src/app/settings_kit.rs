@@ -200,6 +200,15 @@ pub fn setting(label: &str, detail: &str, control: El) -> El {
         .child(control)
 }
 
+/// A full-width control gets its own line so the label and helper have the whole inset.
+pub fn setting_stacked(label: &str, detail: &str, control: El) -> El {
+    let words = words(label, detail);
+    let frame = col().w_full().px(INSET).py(10.).gap(8.);
+    super::settings_nav::row(label, detail, frame)
+        .child(words)
+        .child(control)
+}
+
 /// Let a wide control drop below the words when they would get less than
 /// 160 pt. Both layouts keep the control on the card's trailing inset.
 pub fn setting_wide(label: &str, detail: &str, control: El) -> El {
@@ -645,6 +654,18 @@ pub fn disclosure(
     current: &str,
     open: impl Fn(&mut Workspace, &mut Tx) + Clone + 'static,
 ) -> El {
+    disclosure_row(s, key, label, detail, current, None, open)
+}
+
+pub fn disclosure_row(
+    s: &Workspace,
+    key: &str,
+    label: &str,
+    detail: &str,
+    current: &str,
+    expanded: Option<bool>,
+    open: impl Fn(&mut Workspace, &mut Tx) + Clone + 'static,
+) -> El {
     let words = words(label, detail);
     let mut e = super::settings_nav::row(label, detail, row_frame(!detail.is_empty()))
         .key(key.to_owned())
@@ -661,6 +682,9 @@ pub fn disclosure(
         .preserve_focus_on_press(s.settings_nav.search.focused)
         .on_press(open.clone())
         .child(words);
+    if let Some(is_open) = expanded {
+        e = e.expanded(is_open);
+    }
     if !current.is_empty() {
         e = e.child(
             text(current.to_owned())
@@ -671,11 +695,15 @@ pub fn disclosure(
         );
     }
     on_return(
-        e.child(
-            el().ml(-8.)
-                .mr(-4.)
-                .child(glyph(&RIGHT, 16., rgb(muted_on_card_inset()))),
-        ),
+        e.child(el().ml(-8.).mr(-4.).child(glyph(
+            if expanded == Some(true) {
+                &STEP_DOWN
+            } else {
+                &RIGHT
+            },
+            16.,
+            rgb(muted_on_card_inset()),
+        ))),
         open,
     )
 }

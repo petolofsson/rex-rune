@@ -753,6 +753,28 @@ icon!(STEP_UP, "rex-step-up", r#"path d="m6 12 4-4 4 4""#);
 icon!(STEP_DOWN, "rex-step-down", r#"path d="m6 8 4 4 4-4""#);
 icon!(RIGHT, "rex-right", r#"path d="m8.5 6.5 3.5 3.5-3.5 3.5""#);
 icon!(LEFT, "rex-left", r#"path d="m11.5 6.5-3.5 3.5 3.5 3.5""#);
+icon!(
+    AGENT_INBOX,
+    "rex-agent-inbox",
+    r#"path d="M2 9l3-6h10l3 6v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z M2 9h5l1 3h4l1-3h5""#
+);
+icon!(
+    AGENT_WORKING,
+    "rex-agent-working",
+    r#"path d="M10 2a8 8 0 1 1-8 8 M3 6l.3-.5 M6 3l.5-.3""#
+);
+icon!(
+    AGENT_DONE,
+    "rex-agent-done",
+    r#"circle cx="10" cy="10" r="8""#,
+    r#"path d="m6 10 3 3 5-6""#
+);
+icon!(
+    AGENT_IDLE,
+    "rex-agent-idle",
+    r#"circle cx="10" cy="10" r="8""#,
+    r#"path d="M10 5v5l3 2""#
+);
 icon!(CHECK, "rex-check", r#"path d="m5.5 10.5 3 3 6-7""#);
 icon!(
     PLUS,

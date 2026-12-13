@@ -320,7 +320,7 @@ pub fn list_popup(s: &Workspace, viewport: [f32; 2]) -> El {
     let search_focused = panel.inputs.first().is_some_and(|input| input.focused);
     let host_filter = matches!(panel.kind, PanelKind::HostFilter);
     let activity = matches!(panel.kind, PanelKind::Activity);
-    let terminals = matches!(panel.kind, PanelKind::Terminals);
+    let terminals = panel.is_finder();
     let coverage = (activity || terminals)
         .then(|| s.activity_coverage())
         .filter(|line| !line.is_empty());
@@ -519,6 +519,7 @@ pub fn list_popup(s: &Workspace, viewport: [f32; 2]) -> El {
     let surface_id = match panel.kind {
         PanelKind::Activity => "activity",
         PanelKind::Terminals => "terminals",
+        PanelKind::Agents => "agents",
         PanelKind::Ports(_) => "ports",
         PanelKind::ProgramResume(_) => "program-resume",
         PanelKind::Picker(true) => "switcher",
@@ -923,6 +924,8 @@ pub fn list_popup(s: &Workspace, viewport: [f32; 2]) -> El {
             }
             PanelKind::Activity if s.query().is_empty() => "Nothing needs you.".into(),
             PanelKind::Activity => "No matching activity.".into(),
+            PanelKind::Agents if s.query().is_empty() => "No agents on connected machines.".into(),
+            PanelKind::Agents => "No matching agents.".into(),
             PanelKind::Terminals if s.query().is_empty() => {
                 "No terminals on connected machines.".into()
             }

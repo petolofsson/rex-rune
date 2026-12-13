@@ -1,4 +1,4 @@
-//! The optional sidebar. Ctrl K searches sessions or, in By state, terminals.
+//! The optional sidebar. Ctrl K searches sessions, terminals or agents according to the visible layout.
 use super::{
     activity::{
         progress_bar, tab_activity, tab_name, tab_programs, tab_progress, tab_word_with_working,
@@ -12,7 +12,10 @@ use super::{
     widgets::{SESSION_TILE, chrome_button, chrome_button_in, glyph, program_tile},
     workspace::Workspace,
 };
-use rex_rune::{connection::HostCommand, settings::HostFilter};
+use rex_rune::{
+    connection::HostCommand,
+    settings::{HostFilter, TabPosition},
+};
 use rune::{
     Cursor, Cx, Edge, El, PointerButton, ScrollSpec, SpringPair, Transition, Tx, col, el, row, text,
 };
@@ -773,11 +776,9 @@ fn new_session(s: &Workspace, index: usize) -> El {
 /// The Find a session chip. Its shortcut shows only while it fits, so the words stay whole
 /// in a narrow sidebar: the keycaps are the first thing to go.
 fn session_search(s: &Workspace, width: f32) -> El {
-    let label = if s.by_state() {
-        "Find a terminal"
-    } else {
-        "Find a session"
-    };
+    let label = s
+        .sidebar_finder()
+        .map_or("Find a session", |(_, title)| title);
     let chords = s.shortcut_chords("session.switch", &serde_json::Value::Null);
     // The chip's padding and gaps, the glyph, and the words.
     let prose = 20. + 14. + 8. + rune::text::measure(label, &[], ui(12.5), None).0;
@@ -941,13 +942,17 @@ fn sessions(s: &Workspace, mut list: El) -> (El, usize) {
     (list, hidden)
 }
 
-pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
-    let mut list = col().key("sidebar-content").px(8.);
+fn sidebar_content(s: &Workspace, cx: &Cx<Workspace>) -> (El, El) {
+    let list = col().key("sidebar-content");
+    if s.showing_agents() {
+        let height = cx.layout_size("sidebar-area").unwrap_or_default()[1];
+        return super::agents::list(s, list.px(12.), height, cx.is_reduced_motion());
+    }
+    let mut list = list.px(8.);
     if s.multi_server_enabled() {
         list = list.child(workspaces_group(s));
     }
-    let by_state = s.by_state();
-    let (mut list, hidden, total) = if by_state {
+    let (mut list, hidden, total) = if s.by_state() {
         super::terminal_list::list(s, list)
     } else {
         let (list, hidden) = sessions(s, list);
@@ -957,6 +962,52 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     if hidden > 0 {
         list = list.child(hidden_hosts_note(s, hidden).mb(GROUP_GAP));
     }
+    let noun = if s.by_state() { "terminal" } else { "session" };
+    (list, host_footer(total, noun))
+}
+
+fn host_footer(total: usize, noun: &str) -> El {
+    row()
+        .key("sidebar-footer")
+        .h(38.)
+        .child(
+            el().pin(Some(0.), Some(0.), Some(0.), None)
+                .h(1.)
+                .fill(border_subtle())
+                .inert(),
+        )
+        .px(8.)
+        .center_y()
+        .justify_between()
+        .child(
+            row()
+                .key("add-host")
+                .role("button")
+                .label("Add host")
+                .h(28.)
+                .px(8.)
+                .gap(6.)
+                .center_y()
+                .radius(8.)
+                .hover(tint(0.06))
+                .cursor(Cursor::Pointer)
+                .preserve_focus_on_press(true)
+                .tab_index(-1)
+                .on_press(|s: &mut Workspace, tx: &mut Tx| s.perform(Intent::AddHost, tx))
+                .child(glyph(&PLUS, 14., rgb(muted_on_rail())))
+                .child(text("Add host").font(ui(12.)).color(rgb(muted_on_rail()))),
+        )
+        .child(
+            text(count_words(total, noun))
+                .key("sidebar-session-count")
+                .font(ui(11.))
+                .color(rgb(muted_on_rail()))
+                .pr(6.),
+        )
+}
+
+pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
+    let (list, footer) = sidebar_content(s, cx);
     let width = width(s);
     let [inner, viewport] = cx.layout_size("sidebar-list").unwrap_or_default();
     // Measure without the overflow hint so it can disappear when the list shrinks.
@@ -978,15 +1029,19 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .rearrange
         .measure_rail(scroller, super::drag::Rail::Sidebar);
     if overflow {
-        scroller =
-            scroller.on_scroll_offset(fx.watch(inner, viewport, move |offset, max| {
-                match (by_state, offset < max - 1.) {
-                    (true, true) => "More terminals below".into(),
-                    (true, false) => "Earlier terminals above".into(),
-                    (false, true) => "More sessions and hosts below".into(),
-                    (false, false) => "Earlier sessions and hosts above".into(),
-                }
-            }));
+        let (below, above) = if s.showing_agents() {
+            ("More agents below", "Earlier agents above")
+        } else if s.by_state() {
+            ("More terminals below", "Earlier terminals above")
+        } else {
+            (
+                "More sessions and hosts below",
+                "Earlier sessions and hosts above",
+            )
+        };
+        scroller = scroller.on_scroll_offset(fx.watch(inner, viewport, move |offset, max| {
+            if offset < max - 1. { below } else { above }.into()
+        }));
     }
     let mut area = col().key("sidebar-area").grow(1.).min_h(0.).child(scroller);
     if overflow {
@@ -1019,28 +1074,9 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .min_h(0.)
         .pt(8.)
         .gap(8.)
-        .child(
-            row()
-                .h(30.)
-                .pl(14.)
-                .pr(8.)
-                .center_y()
-                .child(
-                    text(if by_state { "Terminals" } else { "Sessions" })
-                        .font(strong(13.))
-                        .color(rgb(ink()))
-                        .grow(1.),
-                )
-                .child(chrome_button(
-                    "new-session",
-                    &PLUS,
-                    "New session… · choose a host",
-                    28.,
-                    |s, tx| s.perform(Intent::ChooseHost(String::new()), tx),
-                )),
-        )
+        .child(mode_selector(s, width))
         .child(find);
-    if by_state
+    if s.sidebar_finder().is_some()
         && let coverage = s.activity_coverage()
         && !coverage.is_empty()
     {
@@ -1053,48 +1089,7 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .wrap(),
         );
     }
-    panel = panel.child(area).child(
-        row()
-            .key("sidebar-footer")
-            .h(38.)
-            .child(
-                el().pin(Some(0.), Some(0.), Some(0.), None)
-                    .h(1.)
-                    .fill(border_subtle())
-                    .inert(),
-            )
-            .px(8.)
-            .center_y()
-            .justify_between()
-            .child(
-                row()
-                    .key("add-host")
-                    .role("button")
-                    .label("Add host")
-                    .h(28.)
-                    .px(8.)
-                    .gap(6.)
-                    .center_y()
-                    .radius(8.)
-                    .hover(tint(0.06))
-                    .cursor(Cursor::Pointer)
-                    .preserve_focus_on_press(true)
-                    .tab_index(-1)
-                    .on_press(|s: &mut Workspace, tx: &mut Tx| s.perform(Intent::AddHost, tx))
-                    .child(glyph(&PLUS, 14., rgb(muted_on_rail())))
-                    .child(text("Add host").font(ui(12.)).color(rgb(muted_on_rail()))),
-            )
-            .child(
-                text(count_words(
-                    total,
-                    if by_state { "terminal" } else { "session" },
-                ))
-                .key("sidebar-session-count")
-                .font(ui(11.))
-                .color(rgb(muted_on_rail()))
-                .pr(6.),
-            ),
-    );
+    panel = panel.child(area).child(footer);
     col()
         .key("sidebar")
         .fill(rgb(p.surface_rail))
@@ -1146,6 +1141,71 @@ pub fn sidebar_edge(s: &Workspace) -> El {
     })
 }
 
-fn count_words(total: usize, noun: &str) -> String {
+pub(super) fn count_words(total: usize, noun: &str) -> String {
     format!("{total} {noun}{}", if total == 1 { "" } else { "s" })
+}
+
+fn mode_selector(s: &Workspace, width: f32) -> El {
+    let mut modes = row()
+        .grow(1.)
+        .min_w(0.)
+        .h(34.)
+        .px(3.)
+        .py(3.)
+        .radius(8.)
+        .fill(rgb(palette().surface_track));
+    let room = width - 16. - if s.showing_agents() { 0. } else { 32. };
+    for (mode, label, icon) in [
+        (TabPosition::Sidebar, "Sessions", &SIDEBAR),
+        (TabPosition::ByState, "By state", &BY_STATE),
+        (TabPosition::Agents, "Agents", &AGENT_INBOX),
+    ] {
+        let selected = match mode {
+            TabPosition::Sidebar => !s.by_state() && !s.showing_agents(),
+            _ => mode == s.settings.tab_position(),
+        };
+        let color = rgb(if selected { ink() } else { muted_on_rail() });
+        let mut button = row()
+            .key(format!("sidebar-mode:{label}"))
+            .h(28.)
+            .w(0.)
+            .grow(1.)
+            .role("button")
+            .label(label)
+            .help(label)
+            .radius(6.)
+            .gap(4.)
+            .center()
+            .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
+            .tab_index(-1)
+            .on_press(move |s: &mut Workspace, _: &mut Tx| {
+                if !selected {
+                    s.set_tab_position(mode)
+                }
+            });
+        if selected {
+            button = button.fill(rgb(accent()).alpha(0.19));
+        } else {
+            button = button.hover(tint(0.06));
+        }
+        if !(186. ..270.).contains(&room) {
+            button = button.child(glyph(icon, 14., color));
+        }
+        if room >= 186. {
+            button = button.child(text(label).font(medium(11.5)).color(color));
+        }
+        modes = modes.child(button);
+    }
+    let mut header = row().mx(8.).gap(4.).center_y().child(modes);
+    if !s.showing_agents() {
+        header = header.child(chrome_button(
+            "new-session",
+            &PLUS,
+            "New session… · choose a host",
+            28.,
+            |s, tx| s.perform(Intent::ChooseHost(String::new()), tx),
+        ));
+    }
+    header
 }

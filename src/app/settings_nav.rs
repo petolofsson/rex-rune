@@ -137,8 +137,10 @@ pub struct Hit {
     pub label: String,
     /// The bytes of `label` the search matched.
     pub highlights: Vec<Range<usize>>,
-    /// The section containing a row; empty for a page result.
+    /// Display name of the page containing this row.
     pub place: String,
+    /// Original section of the indexed row, even when its controls are collapsed.
+    heading: String,
     /// The hit is a row of `page`, to mark once the page shows.
     pub row: bool,
 }
@@ -157,6 +159,7 @@ struct Found {
 /// Where Settings is, where it has been, and its search.
 #[derive(Default)]
 pub struct Nav {
+    pub(super) agents_open: bool,
     pub(super) sub: Option<SubPage>,
     stops: Vec<Stop>,
     /// The stop that is on screen, once `record` has run for it.
@@ -324,6 +327,11 @@ pub fn row(label: &str, helper: &str, frame: El) -> El {
         }
         Pass::Draw(_) => frame,
     })
+}
+
+/// Include collapsed rows while building the search index.
+pub(super) fn indexing() -> bool {
+    PASS.with_borrow(|pass| matches!(pass, Pass::Read(..)))
 }
 
 /// A conditional row is searchable even when its mode is off.
@@ -510,6 +518,7 @@ fn search(index: &[Indexed], query: &str, ssh_available: bool) -> Vec<Hit> {
                     label: page.title().into(),
                     highlights,
                     place: String::new(),
+                    heading: String::new(),
                     row: false,
                 },
             ));
@@ -545,6 +554,7 @@ fn search(index: &[Indexed], query: &str, ssh_available: bool) -> Vec<Hit> {
                     label: found.label.clone(),
                     highlights,
                     place: found.page.title().into(),
+                    heading: found.heading.clone(),
                     row: true,
                 },
             ));
@@ -664,6 +674,11 @@ impl Workspace {
             return;
         };
         self.settings_nav.selected = index;
+        if hit.page == SettingsSection::Interface
+            && hit.heading == super::settings_view::AGENTS_SECTION
+        {
+            self.settings_nav.agents_open = true;
+        }
         self.navigate(hit.page);
         let label = if hit.page == Page::Section(SettingsSection::Interface)
             && match_system_control(&hit.label, self.settings.match_system_appearance)
