@@ -43,7 +43,8 @@ fn update(data: &Path, art: &Icon) -> Result<()> {
         return Ok(());
     }
     let next = name(art);
-    let icons = data.join("icons/hicolor/scalable/apps");
+    let theme = data.join("icons/hicolor");
+    let icons = theme.join("scalable/apps");
     fs::create_dir_all(&icons)?;
     let svg = icons.join(format!("{next}.svg"));
     if svg.try_exists()? {
@@ -57,6 +58,8 @@ fn update(data: &Path, art: &Icon) -> Result<()> {
         file.write_all(art.body.as_bytes())?;
         file.persist_noclobber(svg)?;
     }
+    // Desktop icon loaders check the theme root's timestamp for stale caches.
+    fs::File::open(theme)?.set_modified(std::time::SystemTime::now())?;
     if current != next {
         let updated = entry.replacen(&format!("\nIcon={current}"), &format!("\nIcon={next}"), 1);
         let mut file = NamedTempFile::new_in(&applications)?;
@@ -97,7 +100,10 @@ mod tests {
         );
         let svg = data.join(format!("icons/hicolor/scalable/apps/{APP_ID}-shell.svg"));
         assert_eq!(fs::read_to_string(&svg)?, shell.body);
+        let theme = data.join("icons/hicolor");
+        fs::File::open(&theme)?.set_modified(std::time::UNIX_EPOCH)?;
         update(data, app_icon::svg(AppIcon::Bright))?;
+        assert!(theme.metadata()?.modified()? > std::time::UNIX_EPOCH);
         update(data, shell)?;
         let restored = fs::read_to_string(&desktop)?;
         assert!(restored.contains(&format!("Icon={APP_ID}-shell\n")));
