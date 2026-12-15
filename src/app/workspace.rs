@@ -97,7 +97,6 @@ pub struct Notice {
 }
 
 pub struct Workspace {
-    pub logo: Option<rune::Image>,
     pub images: Option<rune::ImageCache>,
     pub options: Options,
     pub settings: Settings,
@@ -429,7 +428,6 @@ impl Workspace {
         };
         let local_keymap = super::recorder::local_keymap(&settings);
         let mut this = Self {
-            logo: None,
             images: None,
             options,
             settings,

@@ -43,7 +43,7 @@ pub fn program_tile(program: &'static ProgramIcon, size: f32) -> El {
 
 /// Shared by About and the empty state.
 pub fn app_logo(s: &Workspace, size: f32) -> El {
-    super::app_icon::picture(s, s.settings.interface.app_icon, size)
+    icon(super::app_icon::svg(s.settings.interface.app_icon), size)
 }
 
 /// A round icon control in the bar or a card: never keeps Rune focus, so the next key still

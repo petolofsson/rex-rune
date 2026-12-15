@@ -12,23 +12,22 @@ pub enum ToolbarBehavior {
     Always,
 }
 
-/// Local app artwork. A newer client's unknown choice keeps the bundled icon.
+/// Local app artwork. Missing and unknown choices use Shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppIcon {
     Bright,
     Twilight,
     Vibe,
-    Shell,
     Spookie,
     #[default]
     #[serde(other)]
-    Default,
+    Shell,
 }
 
 impl AppIcon {
     fn is_default(&self) -> bool {
-        *self == Self::Default
+        *self == Self::default()
     }
 }
 

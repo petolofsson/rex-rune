@@ -231,11 +231,11 @@ nothing asks it to hold the close. A close that skipped its question under **If
 a program is running** is held for 10 minutes whatever this limit, because Undo
 close is what makes skipping the question safe.
 
-**App icon** in Settings → Interface changes the icon in About and empty
-panes immediately. New windows request the same artwork. Choose **Default**
-to return to the original Rex Beta icon and remove `interface.app_icon` from
-the settings file. The other choices are Bright, Twilight, Vibe, Shell and
-Spookie, saved in lowercase.
+**App icon** in Settings → Interface offers Bright, Twilight, Vibe, Shell
+and Spookie. Shell is the default. The choice changes the artwork in About
+and empty panes immediately. New windows request the same artwork.
+Rex Rune saves the name in lowercase under `interface.app_icon` and omits
+that field when you choose Shell.
 
 On Linux, choosing an icon also updates the standard per-user Rex Rune
 launcher. Rex Rune saves the chosen SVG in the user's scalable `hicolor`

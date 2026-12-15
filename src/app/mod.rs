@@ -96,8 +96,6 @@ use std::time::Duration;
 use theme::*;
 use workspace::Workspace;
 
-const APP_ICON: &[u8] = include_bytes!("../../resources/icons/256x256/apps/dev.shuv.rex-rune.png");
-
 /// The app id windows carry unless `--app-id` names another; the launcher's name and
 /// `StartupWMClass`.
 const APP_ID: &str = "dev.shuv.rex-rune";
@@ -531,9 +529,7 @@ pub fn run(
         fonts: fonts.files,
         families: fonts.families,
         setup: Some(|s: &mut Workspace, wake| {
-            let images = rune::ImageCache::new(wake);
-            s.logo = Some(images.load(APP_ICON));
-            s.images = Some(images);
+            s.images = Some(rune::ImageCache::new(wake));
         }),
         on_key: Some(input::on_window_key),
         poll: Some(poll),

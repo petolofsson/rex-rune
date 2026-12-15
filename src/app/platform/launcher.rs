@@ -24,7 +24,7 @@ fn name(icon: &Icon) -> String {
     format!("{APP_ID}-{}", icon.name.to_ascii_lowercase())
 }
 
-fn update(data: &Path, icon: Option<&Icon>) -> Result<()> {
+fn update(data: &Path, art: &Icon) -> Result<()> {
     let applications = data.join("applications");
     let path = applications.join(format!("{APP_ID}.desktop"));
     if !data.is_absolute() || !path.try_exists()? || !path.symlink_metadata()?.is_file() {
@@ -39,29 +39,23 @@ fn update(data: &Path, icon: Option<&Icon>) -> Result<()> {
     }) else {
         return Ok(());
     };
-    if current != APP_ID
-        && !app_icon::ALTERNATES
-            .iter()
-            .any(|(_, art)| current == name(art))
-    {
+    if current != APP_ID && !app_icon::ICONS.iter().any(|(_, art)| current == name(art)) {
         return Ok(());
     }
-    let next = icon.map_or_else(|| APP_ID.to_owned(), name);
-    if let Some(art) = icon {
-        let icons = data.join("icons/hicolor/scalable/apps");
-        fs::create_dir_all(&icons)?;
-        let svg = icons.join(format!("{next}.svg"));
-        if svg.try_exists()? {
-            ensure!(
-                svg.symlink_metadata()?.is_file() && fs::read_to_string(&svg)? == art.body,
-                "another file already uses {}",
-                svg.display()
-            );
-        } else {
-            let mut file = NamedTempFile::new_in(&icons)?;
-            file.write_all(art.body.as_bytes())?;
-            file.persist_noclobber(svg)?;
-        }
+    let next = name(art);
+    let icons = data.join("icons/hicolor/scalable/apps");
+    fs::create_dir_all(&icons)?;
+    let svg = icons.join(format!("{next}.svg"));
+    if svg.try_exists()? {
+        ensure!(
+            svg.symlink_metadata()?.is_file() && fs::read_to_string(&svg)? == art.body,
+            "another file already uses {}",
+            svg.display()
+        );
+    } else {
+        let mut file = NamedTempFile::new_in(&icons)?;
+        file.write_all(art.body.as_bytes())?;
+        file.persist_noclobber(svg)?;
     }
     if current != next {
         let updated = entry.replacen(&format!("\nIcon={current}"), &format!("\nIcon={next}"), 1);
@@ -81,18 +75,18 @@ mod tests {
     const ENTRY: &str = include_str!("../../../resources/dev.shuv.rex-rune.desktop");
 
     #[test]
-    fn app_icon_switches_only_the_main_launcher_icon_and_restores_it() -> Result<()> {
+    fn app_icon_switches_only_the_main_launcher_icon() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let data = temp.path();
         let applications = data.join("applications");
         let desktop = applications.join(format!("{APP_ID}.desktop"));
-        let shell = app_icon::svg(AppIcon::Shell).unwrap();
-        update(data, Some(shell))?;
+        let shell = app_icon::svg(AppIcon::Shell);
+        update(data, shell)?;
         assert!(!applications.exists());
         fs::create_dir(&applications)?;
         let original = format!("{ENTRY}\n[Desktop Action New]\nIcon={APP_ID}\n");
         fs::write(&desktop, &original)?;
-        update(data, Some(shell))?;
+        update(data, shell)?;
         assert_eq!(
             fs::read_to_string(&desktop)?,
             original.replacen(
@@ -104,13 +98,13 @@ mod tests {
         let svg = data.join(format!("icons/hicolor/scalable/apps/{APP_ID}-shell.svg"));
         assert_eq!(fs::read_to_string(&svg)?, shell.body);
         update(data, app_icon::svg(AppIcon::Bright))?;
-        update(data, Some(shell))?;
-        update(data, None)?;
-        assert_eq!(fs::read_to_string(&desktop)?, original);
+        update(data, shell)?;
+        let restored = fs::read_to_string(&desktop)?;
+        assert!(restored.contains(&format!("Icon={APP_ID}-shell\n")));
         fs::write(&svg, "other artwork")?;
-        assert!(update(data, Some(shell)).is_err());
+        assert!(update(data, shell).is_err());
         assert_eq!(fs::read_to_string(&svg)?, "other artwork");
-        assert_eq!(fs::read_to_string(&desktop)?, original);
+        assert_eq!(fs::read_to_string(&desktop)?, restored);
         Ok(())
     }
 
