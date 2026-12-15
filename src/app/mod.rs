@@ -37,6 +37,7 @@ mod notify;
 mod server_page;
 mod server_tailscale;
 mod sounds;
+mod terminal_links;
 pub use notify::notify_restart_failure;
 mod host_key;
 mod pair_device;

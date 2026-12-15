@@ -20,6 +20,7 @@ ui = [
     "dep:objc2-user-notifications",
     "dep:block2",
     "dep:x11rb",
+    "dep:rustix",
 ]
 
 # Desktop notifications over D-Bus on Linux and the BSDs. Keep our Tokio zbus 6
@@ -30,6 +31,8 @@ zbus = { version = "6", default-features = false, features = ["tokio", "proxy"],
 # Asks whether an X11 compositing manager runs, for Rounded window corners. Already in the
 # graph through Rune and arboard; the pure-Rust connection needs no feature.
 [target.'cfg(target_os = "linux")'.dependencies]
+# Safe openat2 for terminal file links. Already in the UI dependency graph.
+rustix = { version = "1", features = ["fs"], optional = true }
 x11rb = { version = "0.13", default-features = false, optional = true }
 
 # Desktop notifications through the notification centre on macOS.

@@ -1,5 +1,28 @@
 //! Handing a link, a folder or a file to the desktop: `xdg-open` and the file manager's
 //! D-Bus call on Linux, `open` on macOS.
+#[cfg(target_os = "linux")]
+pub mod portal;
+pub const PORTAL_SUPPORTED: bool = cfg!(target_os = "linux");
+
+#[cfg(not(target_os = "linux"))]
+pub mod portal {
+    use std::path::Path;
+
+    #[cfg(not(test))]
+    pub fn request(
+        _: rex_rune::links::Target,
+        _: bool,
+        _: std::time::Instant,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("Local file links are unavailable on this platform.")
+    }
+
+    #[cfg(test)]
+    pub fn prepare(_: &Path, _: bool) -> anyhow::Result<(std::fs::File, bool)> {
+        anyhow::bail!("Local file links are unavailable on this platform.")
+    }
+}
+
 use std::{
     ffi::OsStr,
     path::Path,
