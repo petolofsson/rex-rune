@@ -41,15 +41,9 @@ pub fn program_tile(program: &'static ProgramIcon, size: f32) -> El {
     icon(&program.tile, size)
 }
 
-/// Official artwork, shared by the identity chip and empty state. Keep the same
-/// footprint while the image worker decodes; the parent supplies its semantics.
+/// Shared by About and the empty state.
 pub fn app_logo(s: &Workspace, size: f32) -> El {
-    let element = el().size(size, size);
-    if let Some(image) = &s.logo {
-        element.pixels(image.pixels())
-    } else {
-        element
-    }
+    super::app_icon::picture(s, s.settings.interface.app_icon, size)
 }
 
 /// A round icon control in the bar or a card: never keeps Rune focus, so the next key still

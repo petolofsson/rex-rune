@@ -61,6 +61,16 @@ pub fn themes_dir_for(settings: &std::path::Path) -> PathBuf {
         .map_or_else(themes_dir, |config| config.join("themes"))
 }
 
+/// Per-user desktop entries, icons and the Linux installer receipt.
+pub fn xdg_data_dir() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
+        })
+}
+
 /// Where update and download records live.
 pub fn state() -> PathBuf {
     state_base().join(APP)

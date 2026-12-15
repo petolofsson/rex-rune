@@ -459,6 +459,7 @@ fn search_reads_the_rows_the_pages_are_built_from() {
         ("font size", "Font size", "Terminal"),
         ("zoom", "Interface zoom", "Interface"),
         ("toolbar", "Toolbar visibility", "Interface"),
+        ("twilight", "App icon", "Interface"),
         ("download folder", "Download folder", "Interface"),
         ("client label", "Client label", "Remote Hosts"),
         (
@@ -774,6 +775,7 @@ fn settings_navigation_draws_at_normal_and_minimum_size() {
         settle(&mut rt);
         for capture in [
             "interface",
+            "app-icon",
             "notifications",
             "search",
             "found",
@@ -782,6 +784,10 @@ fn settings_navigation_draws_at_normal_and_minimum_size() {
             "shortcuts",
         ] {
             match capture {
+                "app-icon" => rt.update(|s, tx| {
+                    s.settings.interface.app_icon = rex_rune::settings::interface::AppIcon::Shell;
+                    tx.scroll_center("app-icons");
+                }),
                 "notifications" => click(&mut rt, "settings-section:notifications"),
                 "search" => {
                     click(&mut rt, "settings-search");

@@ -951,3 +951,56 @@ fn working_in_tabs_sits_under_activity_and_needs_it() {
     );
     std::fs::remove_file(&rt.state.settings_path).ok();
 }
+
+#[test]
+fn app_icon_picker_saves_the_choice_and_restores_the_default() {
+    let mut rt = settings_at(SettingsSection::Interface, 1., (1024., 700.));
+    rt.update(|_, tx| tx.scroll_center("app-icons"));
+    settle(&mut rt);
+    let saved = |rt: &Runtime<Workspace>| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(&rt.state.settings_path).unwrap()).unwrap()
+    };
+    click(&mut rt, "app-icon-Shell");
+    assert_eq!(saved(&rt)["interface"]["app_icon"], "shell");
+    assert_eq!(
+        relaunch(&rt.state).settings.interface.app_icon,
+        rex_rune::settings::interface::AppIcon::Shell
+    );
+    press(&mut rt, Key::Right);
+    assert!(focused(&rt).unwrap().contains("app-icon-Spookie"));
+    press(&mut rt, Key::Enter);
+    assert_eq!(saved(&rt)["interface"]["app_icon"], "spookie");
+    click(&mut rt, "app-icon-Default");
+    assert!(saved(&rt)["interface"].get("app_icon").is_none());
+}
+
+#[test]
+fn app_icon_picker_wraps_and_keeps_keyboard_navigation_at_minimum_size() {
+    let mut rt = settings_at(SettingsSection::Interface, 1., (640., 480.));
+    rt.update(|_, tx| tx.scroll_center("app-icons"));
+    settle(&mut rt);
+    let first = rect(&rt, "app-icon-Default");
+    let second = rect(&rt, "app-icon-Vibe");
+    assert!(
+        close(first[0], second[0]) && first[1] + first[3] <= second[1],
+        "{first:?} {second:?}"
+    );
+    click(&mut rt, "app-icon-Twilight");
+    press(&mut rt, Key::Right);
+    assert!(focused(&rt).unwrap().contains("app-icon-Vibe"));
+}
+
+#[test]
+fn app_icon_stays_on_default_if_saving_fails() {
+    let mut rt = settings_at(SettingsSection::Interface, 1., (1024., 700.));
+    rt.update(|s, tx| {
+        std::fs::create_dir(&s.settings_path).unwrap();
+        tx.scroll_center("app-icons");
+    });
+    settle(&mut rt);
+    click(&mut rt, "app-icon-Shell");
+    assert_eq!(
+        rt.state.settings.interface.app_icon,
+        rex_rune::settings::interface::AppIcon::Default
+    );
+}

@@ -15,6 +15,12 @@ The app embeds the 256px PNG once and reuses it for its identity and empty-state
 `scripts/install-desktop.sh` copies the native-size files into the user's `hicolor` icon theme
 under the application ID `dev.shuv.rex-rune`.
 
+The five `rex-*.svg` alternatives are vector recreations based on a screenshot of
+the Rex app icon picker. They came from the supplied `rex-terminal-icons.zip`.
+Their artwork carries the same redistribution caveat as the default. The client
+uses SVGs directly for previews and generates a 256 px PNG in memory for Rune's
+window icon API.
+
 Source ICNS SHA-256: `d28fc64c3e6f6919d0c69e99056b7234b549ad6d88bd457404d9402833e0e1ed`.
 
 | PNG | SHA-256 |

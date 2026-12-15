@@ -4,6 +4,7 @@ mod actions;
 mod activity;
 mod activity_chip;
 mod activity_list;
+mod app_icon;
 mod appearance;
 mod bindings;
 mod commands;
@@ -520,7 +521,7 @@ pub fn run(
     let fonts = fonts::launch(family, fallbacks);
     // Before any window exists: Rune keeps the first id it is given.
     rune::set_app_id(app_id(options.app_id.as_deref(), &mut std::io::stderr()));
-    if let Err(error) = rune::set_app_icon(APP_ICON) {
+    if let Err(error) = app_icon::set_window_icon(settings.interface.app_icon) {
         eprintln!("Could not load the Rex window icon: {error}");
     }
     Workspace::clean_up_download_leftovers();

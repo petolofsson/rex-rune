@@ -10,6 +10,7 @@ sources = [
     "Cargo.lock",
     "src/**/*",
     "resources/icons/256x256/apps/dev.shuv.rex-rune.png",
+    "resources/icons/*.svg",
     "vendor/rune/crates/rune/**/*",
     "vendor/rexrs/Cargo.toml",
     "vendor/rexrs/src/**/*",

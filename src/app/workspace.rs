@@ -1803,7 +1803,7 @@ impl Workspace {
         None
     }
 
-    pub fn save(&mut self) {
+    pub fn save(&mut self) -> bool {
         self.settings.last_host = self
             .settings
             .hosts
@@ -1811,10 +1811,13 @@ impl Workspace {
             .map(|h| h.endpoint.clone());
         self.settings.sidebar_width = self.sidebar.width();
         self.settings.sidebar_open = self.sidebar.is_open();
-        if let Err(error) = self.settings.save_merged(&self.settings_path) {
-            self.notify(format!("Preferences not saved: {error:#}"));
-        }
+        let result = self.settings.save_merged(&self.settings_path);
         self.sync_prefetch();
+        if let Err(error) = result {
+            self.notify(format!("Preferences not saved: {error:#}"));
+            return false;
+        }
+        true
     }
 
     /// Ask each host for the views of the sessions whose tabs the sidebar lists: those of

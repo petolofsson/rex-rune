@@ -115,7 +115,7 @@ these pages:
   beside an available Tailscale HTTPS address; [scope and
   evidence](parity-2026-11/M3.3-server-settings.md).
 - **Interface**: chrome theme, zoom, rounded window corners, background
-  opacity, toolbar visibility, pane density, pane headers, active-pane outline, header fading, sidebar, tab position, tab icon
+  opacity, app icon, toolbar visibility, pane density, pane headers, active-pane outline, header fading, sidebar, tab position, tab icon
   count, tab fill, close confirmation, download folder and notice corner.
 - **Terminal**: font picker, style, size, Advanced font settings and ordered
   fallbacks, pane padding, theme, cursor, selection, sequence hints, each host's
@@ -230,6 +230,20 @@ still hold an earlier close. Choosing the time needs Rex Server API 33 or later
 nothing asks it to hold the close. A close that skipped its question under **If
 a program is running** is held for 10 minutes whatever this limit, because Undo
 close is what makes skipping the question safe.
+
+**App icon** in Settings → Interface changes the icon in About and empty
+panes immediately. New windows request the same artwork. Choose **Default**
+to return to the original Rex Beta icon and remove `interface.app_icon` from
+the settings file. The other choices are Bright, Twilight, Vibe, Shell and
+Spookie, saved in lowercase.
+
+On Linux, choosing an icon also updates the standard per-user Rex Rune
+launcher. Rex Rune saves the chosen SVG in the user's scalable `hicolor`
+icons and changes only the launcher's main `Icon` entry. System launchers,
+symlinks, custom icon names and launches with `--app-id`, `--config` or
+`REX_CONFIG_DIR` are left alone. Some desktops cache icons or use the
+launcher for the taskbar and window switcher. If an update replaces the
+launcher, select the same icon again to reapply it.
 
 **Toolbar visibility** in Interface settings (`interface.toolbar`) offers **Always
 show** (`"always"`, the default and fallback for unknown values), **Show on

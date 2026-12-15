@@ -12,6 +12,15 @@ pub mod notify;
 pub mod open;
 pub mod selection;
 
+#[cfg(target_os = "linux")]
+mod launcher;
+#[cfg(target_os = "linux")]
+pub use launcher::update_launcher;
+#[cfg(not(target_os = "linux"))]
+pub fn update_launcher(_: &super::workspace::Workspace) -> anyhow::Result<()> {
+    Ok(())
+}
+
 /// Whether a Unix sound player can be run. Windows has no sound player backend yet.
 pub fn sound_player_executable(path: &std::path::Path) -> bool {
     #[cfg(unix)]

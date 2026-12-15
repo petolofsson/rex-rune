@@ -12,6 +12,26 @@ pub enum ToolbarBehavior {
     Always,
 }
 
+/// Local app artwork. A newer client's unknown choice keeps the bundled icon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppIcon {
+    Bright,
+    Twilight,
+    Vibe,
+    Shell,
+    Spookie,
+    #[default]
+    #[serde(other)]
+    Default,
+}
+
+impl AppIcon {
+    fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
+}
+
 /// Which existing program glyphs use colour; unknown future values stay monochrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,6 +115,8 @@ pub const DEFAULT_BACKGROUND_OPACITY: f32 = 1.0;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InterfaceConfig {
+    #[serde(skip_serializing_if = "AppIcon::is_default")]
+    pub app_icon: AppIcon,
     pub toolbar: ToolbarBehavior,
     /// Round the corners of a floating window where Rex draws its own frame (Linux).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -189,6 +211,7 @@ impl CloseConfirm {
 impl Default for InterfaceConfig {
     fn default() -> Self {
         Self {
+            app_icon: AppIcon::default(),
             toolbar: ToolbarBehavior::default(),
             rounded_window_corners: false,
             hide_toolbar_buttons: false,
