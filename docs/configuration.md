@@ -233,6 +233,20 @@ nothing asks it to hold the close. A close that skipped its question under **If
 a program is running** is held for 10 minutes whatever this limit, because Undo
 close is what makes skipping the question safe.
 
+**Animation style** in **Settings → Interface → Animation** controls pane zoom,
+restore, sidebar movement, popovers, highlights and the floating toolbar.
+**Snappy** responds quickly. **Natural** eases in more gradually. **Off** stops
+movement and keeps brief fades.
+The desktop's reduced-motion preference takes priority. The pane moves with
+its text, border and controls. When you switch tabs within a session, the
+highlight moves between tabs in the toolbar or sidebar, including pinned
+toolbar tabs. Terminal output appears as soon as it arrives. Settings and new
+controls fade in place. Cursor blinking has its own setting under **Terminal**.
+
+Settings stores this choice locally as `interface.animation` (`"snappy"`,
+`"natural"` or `"off"`). The default, **Snappy**, is omitted when saving and
+used for missing or unknown values.
+
 **Toolbar visibility** in Interface settings (`interface.toolbar`) offers **Always
 show** (`"always"`, the default and fallback for unknown values), **Show on
 hover** (`"on_hover"`) and **Hidden** (`"hidden"`). The latter two give the

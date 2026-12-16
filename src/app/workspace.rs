@@ -54,6 +54,31 @@ pub struct HostState {
     pub(super) url_opens: super::remote::UrlOpenRate,
 }
 
+/// The host update arrives after the input that requested it. Give tab highlights
+/// and pane layout changes an animation cause, leaving attachment and drag instant.
+fn animate_host_change(old: &HostModel, new: &HostModel) -> bool {
+    if !old.connected
+        || !new.connected
+        || old.connection_epoch != new.connection_epoch
+        || old.selected != new.selected
+    {
+        return false;
+    }
+    let (Some(a), Some(b)) = (old.window(), new.window()) else {
+        return false;
+    };
+    a.window_id.is_some()
+        && b.window_id.is_some()
+        && (a.window_id != b.window_id
+            || a.zoomed_block_id != b.zoomed_block_id
+            || a.tiled_zoomed_block_id != b.tiled_zoomed_block_id
+            || a.layers.len() != b.layers.len()
+            || a.layers
+                .iter()
+                .zip(&b.layers)
+                .any(|(l, r)| l.state != r.state || l.blocks.len() != r.blocks.len()))
+}
+
 /// How a close is sent. The default is how a confirmed close, or one under Never, always
 /// has been.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1029,6 +1054,9 @@ impl Workspace {
         {
             self.forwarded.clear();
             self.bindings.sequence.clear();
+        }
+        if index == self.active && animate_host_change(&self.hosts[index].model, &model) {
+            tx.animated();
         }
         self.hosts[index].model = model;
         // Any host's keymap can change the map in effect on screen: this computer's is
@@ -2256,6 +2284,7 @@ impl Workspace {
         self.settings.set_tab_position(position);
         if position != TabPosition::Top {
             self.sidebar.set_open(true);
+            self.layout_sidebar();
         }
         self.save();
     }
@@ -2264,6 +2293,7 @@ impl Workspace {
         self.clear_focus_history_walk();
         self.cancel_rearrange();
         self.sidebar.toggle();
+        self.layout_sidebar();
         self.save();
     }
 

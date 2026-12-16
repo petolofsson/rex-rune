@@ -1,6 +1,23 @@
 //! Local chrome preferences; defaults preserve the original toolbar and pane decoration.
 use serde::{Deserialize, Serialize};
 
+/// How the local interface moves. Keep today's timing for older or unknown settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimationStyle {
+    Natural,
+    Off,
+    #[default]
+    #[serde(other)]
+    Snappy,
+}
+
+impl AnimationStyle {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Unknown future modes safely keep the toolbar visible.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,6 +113,8 @@ pub const DEFAULT_BACKGROUND_OPACITY: f32 = 1.0;
 #[serde(default)]
 pub struct InterfaceConfig {
     pub toolbar: ToolbarBehavior,
+    #[serde(skip_serializing_if = "AnimationStyle::is_default")]
+    pub animation: AnimationStyle,
     /// Round the corners of a floating window where Rex draws its own frame (Linux).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rounded_window_corners: bool,
@@ -190,6 +209,7 @@ impl Default for InterfaceConfig {
     fn default() -> Self {
         Self {
             toolbar: ToolbarBehavior::default(),
+            animation: AnimationStyle::default(),
             rounded_window_corners: false,
             hide_toolbar_buttons: false,
             background_opacity: DEFAULT_BACKGROUND_OPACITY,
@@ -258,6 +278,33 @@ mod tests {
     use super::*;
     use crate::settings::Settings;
     use serde_json::json;
+
+    #[test]
+    fn animation_defaults_to_snappy_and_only_saves_overrides() {
+        for value in [
+            json!({}),
+            json!({"animation":"future"}),
+            json!({"animation":"snappy"}),
+        ] {
+            let config: InterfaceConfig = serde_json::from_value(value).unwrap();
+            assert_eq!(config.animation, AnimationStyle::Snappy);
+            assert!(
+                serde_json::to_value(config)
+                    .unwrap()
+                    .get("animation")
+                    .is_none()
+            );
+        }
+        for (word, style) in [
+            ("natural", AnimationStyle::Natural),
+            ("off", AnimationStyle::Off),
+        ] {
+            let config: InterfaceConfig =
+                serde_json::from_value(json!({"animation":word})).unwrap();
+            assert_eq!(config.animation, style);
+            assert_eq!(serde_json::to_value(config).unwrap()["animation"], word);
+        }
+    }
 
     #[test]
     fn old_and_unknown_toolbar_settings_keep_the_original_row() {
