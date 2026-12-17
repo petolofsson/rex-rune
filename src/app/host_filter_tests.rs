@@ -48,15 +48,12 @@ fn selected(endpoints: &[&str]) -> HostFilter {
 }
 
 #[test]
-fn one_host_keeps_the_quiet_default_and_a_multi_host_sidebar_shows_the_filter() {
+fn one_host_offers_tab_grouping_and_multiple_hosts_also_offer_host_filters() {
     let mut ws = workspace_hosts(1);
     ws.sidebar.toggle();
     let rt = runtime(ws);
     assert!(has(&rt, "session-search"), "the search chip stays");
-    assert!(
-        !has(&rt, "sidebar-host-filter"),
-        "a single-host sidebar has nothing to filter"
-    );
+    assert_eq!(label(&rt, "sidebar-host-filter"), "Filter tabs");
 
     let mut ws = workspace_hosts(2);
     ws.sidebar.toggle();
@@ -94,7 +91,16 @@ fn all_and_online_apply_and_close_the_list() {
             .iter()
             .map(|e| e.label.as_str())
             .collect::<Vec<_>>(),
-        ["All Hosts", "Online Hosts", "test-0", "test-1", "test-2"]
+        [
+            "All Hosts",
+            "Online Hosts",
+            "test-0",
+            "test-1",
+            "test-2",
+            "Group by Session",
+            "Group by Terminal",
+            "Show Idle Tabs"
+        ]
     );
     assert_eq!(
         rt.state.entries()[1].detail,

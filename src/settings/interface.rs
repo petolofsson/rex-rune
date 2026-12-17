@@ -12,6 +12,23 @@ pub enum ToolbarBehavior {
     Always,
 }
 
+/// Sidebar layout for reporting panes, independent of the Activity popup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityGrouping {
+    Session,
+    WorkingLast,
+    #[default]
+    #[serde(other)]
+    Priority,
+}
+
+impl ActivityGrouping {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Which existing program glyphs use colour; unknown future values stay monochrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -124,6 +141,17 @@ pub struct InterfaceConfig {
     /// The Undo Close time limit.
     #[serde(skip_serializing_if = "UndoClose::is_default")]
     pub undo_close: UndoClose,
+    /// Filter the sidebar to panes with a program status.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sidebar_activity: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub compact_activity: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_idle_activity: bool,
+    #[serde(skip_serializing_if = "ActivityGrouping::is_default")]
+    pub activity_grouping: ActivityGrouping,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_idle_tabs: bool,
     /// Share spare toolbar tab-track width; sidebar rows keep their existing layout.
     pub tabs_fill_available_space: bool,
     /// Prefix each tab with its position, the number `client.tab.goto` takes.
@@ -196,6 +224,11 @@ impl Default for InterfaceConfig {
             background_opacity_cells: false,
             close_confirm: CloseConfirm::default(),
             undo_close: UndoClose::default(),
+            sidebar_activity: false,
+            compact_activity: false,
+            hide_idle_activity: false,
+            activity_grouping: ActivityGrouping::default(),
+            hide_idle_tabs: false,
             tabs_fill_available_space: false,
             tab_numbers: false,
             tab_icon_count: 1,

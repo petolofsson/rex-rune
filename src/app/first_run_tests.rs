@@ -161,6 +161,22 @@ fn the_setup_view_fits_the_smallest_window() {
 }
 
 #[test]
+fn activity_sidebar_reports_disconnection_only_after_setup() {
+    let mut ws = first_launch(&["rex-rune"], None);
+    let _rx = capture_host(&mut ws, 0);
+    if !ws.sidebar.is_open() {
+        ws.sidebar.toggle();
+    }
+    ws.settings.interface.sidebar_activity = true;
+    let mut rt = runtime_at(ws, (1440., 900.));
+    assert!(rt.state.activity_sidebar());
+    assert!(!has(&rt, "terminal-coverage"));
+    click(&mut rt, "first-run-use-this-computer");
+    rt.frame(1. / 60.);
+    assert!(has(&rt, "terminal-coverage"));
+}
+
+#[test]
 fn use_this_computer_asks_to_connect_and_a_failure_shows_after() {
     let mut ws = first_launch(&["rex-rune"], None);
     let rx = capture_host(&mut ws, 0);

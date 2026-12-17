@@ -220,21 +220,7 @@ impl Run {
             }
             Run::CloseApp => tx.close_window(),
             Run::ServerAction(name) => {
-                // Asked once, as a bound key asks: a failure is a notice, never a retry.
-                let mut request = rexrs::api::client::Action::new(name).origin("palette");
-                request.session_id = s.model().selected.clone();
-                if request.session_id.is_some() {
-                    request.block_id = s.focused_block();
-                }
-                let window = s.focused_action_window();
-                s.send(
-                    s.active,
-                    HostCommand::Action {
-                        generation: s.keymap_generation,
-                        request: Box::new(request),
-                        window,
-                    },
-                );
+                s.run_server_action(rexrs::api::client::Action::new(name).origin("palette"));
             }
             Run::HomeAction(name) => s.run_home_action(name, None, "palette"),
             Run::Config(row) => s.run_config_row(row, tx),
@@ -469,6 +455,26 @@ fn split_id(way: SplitWay) -> &'static str {
 pub(super) const UNDO_CLOSE_OFF: &str = "Undo close is off in Settings → Interface";
 
 impl Workspace {
+    /// Bound keys and Commands address the same confirmed pane. An omitted
+    /// block ID would let the server choose the previous pane during navigation.
+    pub(super) fn run_server_action(&mut self, mut request: rexrs::api::client::Action) {
+        if self.input_waits_for_pane() {
+            return;
+        }
+        request.session_id = self.model().selected.clone();
+        if request.session_id.is_some() {
+            request.block_id = self.focused_block();
+        }
+        self.send(
+            self.active,
+            HostCommand::Action {
+                generation: self.keymap_generation,
+                request: Box::new(request),
+                window: self.focused_action_window(),
+            },
+        );
+    }
+
     fn undo_close_blocked(&self) -> Option<&'static str> {
         let model = self.model();
         if !model.connected {
@@ -1178,10 +1184,16 @@ impl Workspace {
             Command::new(
                 "host.filter",
                 G,
-                "Filter sidebar hosts…",
+                if self.activity_sidebar() {
+                    "Filter sidebar activity…"
+                } else if self.sidebar_tabs() || self.hosts.len() == 1 {
+                    "Filter sidebar tabs…"
+                } else {
+                    "Filter sidebar hosts…"
+                },
                 Intent::OpenHostFilter,
             )
-            .enabled(self.hosts.len() > 1)
+            .enabled(self.has_sidebar_filters())
             .keywords("online hosts hide show sidebar"),
             Command::action(
                 "host.collapse_others",
@@ -1237,9 +1249,18 @@ impl Workspace {
             )
             .keywords("toggle sessions"),
             Command::new(
+                "view.sidebar_activity",
+                G,
+                "Toggle Activity",
+                Intent::ToggleSidebarActivity,
+            )
+            .keywords("eye show activity processes all tabs sidebar"),
+            Command::new(
                 "view.tab_position",
                 G,
-                if position != TabPosition::Top {
+                if position != TabPosition::Top && self.settings.keep_tabs_in_toolbar {
+                    "Show tabs in toolbar only"
+                } else if position != TabPosition::Top {
                     "Show tabs in toolbar"
                 } else {
                     "Show tabs in sidebar"
@@ -1682,6 +1703,12 @@ impl Workspace {
         let mut commands = self.session_commands();
         commands.extend(self.tab_commands_group());
         commands.extend(self.pane_commands());
+        if self.navigation.awaiting_pane() {
+            for command in &mut commands {
+                command.entry.enabled = false;
+                command.blocked_reason = Some(Cow::Borrowed("Waiting for pane focus"));
+            }
+        }
         commands.extend(self.host_commands());
         let after_host = commands.len();
         commands.extend(self.view_commands());

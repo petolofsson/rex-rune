@@ -1,4 +1,7 @@
 //! The optional sidebar. Ctrl K searches sessions or, in By state, terminals.
+mod filters;
+pub(super) use filters::Filter;
+
 use super::{
     activity::{
         progress_bar, tab_activity, tab_name, tab_programs, tab_progress, tab_word_with_working,
@@ -12,7 +15,10 @@ use super::{
     widgets::{SESSION_TILE, chrome_button, chrome_button_in, glyph, program_tile},
     workspace::Workspace,
 };
-use rex_rune::{connection::HostCommand, settings::HostFilter};
+use rex_rune::{
+    connection::{HostCommand, perform::sanitize_text},
+    settings::HostFilter,
+};
 use rune::{
     Cursor, Cx, Edge, El, PointerButton, ScrollSpec, SpringPair, Transition, Tx, col, el, row, text,
 };
@@ -648,7 +654,7 @@ fn window_row(
             }
         })
         .on_secondary_press(move |s: &mut Workspace, p, _| {
-            s.tab_menu(index, &menu_session, &menu_window, (p.x, p.y))
+            s.open_tab_menu(index, &menu_session, &menu_window, (p.x, p.y), true)
         });
     let targeted = s.tab_targeted(index, id);
     row = if targeted {
@@ -836,11 +842,30 @@ fn host_filter_label(s: &Workspace) -> String {
     }
 }
 
-/// The sidebar header's filter button. Quiet on the rail while the filter is All and in
-/// `ACCENT` while it narrows the list.
+fn activity_eye(s: &Workspace) -> El {
+    let active = s.activity_sidebar();
+    let help = if active {
+        "Show All Tabs"
+    } else {
+        "Show Activity"
+    };
+    let eye = chrome_button("sidebar-activity-eye", &EYE, help, 28., |s, tx| {
+        s.perform(Intent::ToggleSidebarActivity, tx)
+    });
+    if active {
+        eye.fill(tint(0.13)).hover(tint(0.18))
+    } else {
+        eye
+    }
+}
+
 fn host_filter_button(s: &Workspace) -> El {
-    let active = !matches!(s.settings.sidebar_host_filter, HostFilter::All);
-    let label = host_filter_label(s);
+    let label = if s.activity_sidebar() || s.sidebar_tabs() || s.hosts.len() == 1 {
+        s.sidebar_filter_title().to_owned()
+    } else {
+        host_filter_label(s)
+    };
+    let active = s.sidebar_filter_active();
     let mut button = chip(
         row()
             .key("sidebar-host-filter")
@@ -889,6 +914,8 @@ fn hidden_hosts_note(s: &Workspace, hidden: usize) -> El {
 }
 
 fn sessions(s: &Workspace, mut list: El) -> (El, usize) {
+    let visible = (s.sidebar_tabs() && s.settings.interface.hide_idle_tabs)
+        .then(|| super::terminal_list::listed_tabs(s));
     let mut hidden = 0;
     for (index, host) in s.hosts.iter().enumerate() {
         if !s.host_visible_in_sidebar(index) {
@@ -903,15 +930,29 @@ fn sessions(s: &Workspace, mut list: El) -> (El, usize) {
         if !config.collapsed {
             for (i, session) in host.model.sessions.iter().enumerate() {
                 let id = &session.session_id;
-                let mut heading = session_row(s, index, id, &session.label);
+                let mut heading = session_row(s, index, id, &sanitize_text(&session.label, 160));
                 if i > 0 && s.settings.vertical_tabs {
                     heading = heading.mt(6.);
                 }
                 group = group.child(heading);
                 if s.settings.vertical_tabs
                     && let Some(view) = host.model.views.get(id)
-                    && view.windows.iter().any(|tab| tab.window_id.is_some())
                 {
+                    let mut windows = view
+                        .windows
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, tab)| {
+                            tab.window_id.as_deref().is_some_and(|window| {
+                                visible
+                                    .as_ref()
+                                    .is_none_or(|tabs| tabs.contains(&(index, id.as_str(), window)))
+                            })
+                        })
+                        .peekable();
+                    if windows.peek().is_none() {
+                        continue;
+                    }
                     // One continuous guide, outside the measured tab hit areas.
                     let mut tabs = col().gap(2.).child(
                         el().key(format!("sidebar-guide:{index}:{id}"))
@@ -921,15 +962,13 @@ fn sessions(s: &Workspace, mut list: El) -> (El, usize) {
                             .inert(),
                     );
                     let digits = number_digits(view.windows.len());
-                    for (position, tab) in view.windows.iter().enumerate() {
-                        if tab.window_id.is_some() {
-                            let number = s
-                                .settings
-                                .interface
-                                .tab_numbers
-                                .then_some((position + 1, digits));
-                            tabs = tabs.child(window_row(s, index, id, tab, number));
-                        }
+                    for (position, tab) in windows {
+                        let number = s
+                            .settings
+                            .interface
+                            .tab_numbers
+                            .then_some((position + 1, digits));
+                        tabs = tabs.child(window_row(s, index, id, tab, number));
                     }
                     group = group.child(tabs);
                 }
@@ -953,7 +992,11 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         list = list.child(workspaces_group(s));
     }
     let by_state = s.by_state();
-    let (mut list, hidden, total) = if by_state {
+    let activity = s.activity_sidebar();
+    let [inner, viewport] = cx.layout_size("sidebar-list").unwrap_or_default();
+    let (mut list, hidden, total) = if activity {
+        super::activity_sidebar::list(s, list, cx.layout("sidebar-list").unwrap_or_default())
+    } else if by_state {
         super::terminal_list::list(s, list)
     } else {
         let (list, hidden) = sessions(s, list);
@@ -964,7 +1007,6 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         list = list.child(hidden_hosts_note(s, hidden).mb(GROUP_GAP));
     }
     let width = width(s);
-    let [inner, viewport] = cx.layout_size("sidebar-list").unwrap_or_default();
     // Measure without the overflow hint so it can disappear when the list shrinks.
     let overflow = cx
         .layout_size("sidebar-content")
@@ -984,15 +1026,22 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .rearrange
         .measure_rail(scroller, super::drag::Rail::Sidebar);
     if overflow {
-        scroller =
-            scroller.on_scroll_offset(fx.watch(inner, viewport, move |offset, max| {
-                match (by_state, offset < max - 1.) {
-                    (true, true) => "More terminals below".into(),
-                    (true, false) => "Earlier terminals above".into(),
-                    (false, true) => "More sessions and hosts below".into(),
-                    (false, false) => "Earlier sessions and hosts above".into(),
+        scroller = scroller.on_scroll_offset(fx.watch(inner, viewport, move |offset, max| {
+            if activity {
+                return if offset < max - 1. {
+                    "More processes below"
+                } else {
+                    "Earlier processes above"
                 }
-            }));
+                .into();
+            }
+            match (by_state, offset < max - 1.) {
+                (true, true) => "More terminals below".into(),
+                (true, false) => "Earlier terminals above".into(),
+                (false, true) => "More sessions and hosts below".into(),
+                (false, false) => "Earlier sessions and hosts above".into(),
+            }
+        }));
     }
     let mut area = col().key("sidebar-area").grow(1.).min_h(0.).child(scroller);
     if overflow {
@@ -1000,24 +1049,13 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .child(fx.thumb_el().key("sidebar-thumb").inert())
             .child(fx.hint_with_ink(muted_on_rail()).mt(8.));
     }
-    // One host keeps the quiet single-host default: no filter button, no filter. With more
-    // than one, the search chip and the filter button share the header.
-    let find = if s.hosts.len() > 1 {
-        let room = (width - 16.).max(0.);
-        row()
-            .mx(8.)
-            .gap(6.)
-            .center_y()
-            .child(
-                session_search(s, (room - 6. - 32.).max(0.))
-                    .grow(1.)
-                    .shrink()
-                    .min_w(0.),
-            )
-            .child(host_filter_button(s))
-    } else {
-        session_search(s, (width - 16.).max(0.)).mx(8.)
-    };
+    let room = (width - 16. - 38.).max(0.);
+    let find = row()
+        .mx(8.)
+        .gap(6.)
+        .center_y()
+        .child(session_search(s, room).grow(1.).shrink().min_w(0.))
+        .child(host_filter_button(s));
     let p = palette();
     let translucent = s.background_opacity() < 1.0;
     let mut panel = col()
@@ -1028,16 +1066,18 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         .gap(8.)
         .child(
             row()
+                .key("sidebar-heading")
                 .h(30.)
                 .pl(14.)
                 .pr(8.)
                 .center_y()
                 .child(
-                    text(if by_state { "Terminals" } else { "Sessions" })
+                    text(if activity { "Activity" } else { "All Tabs" })
                         .font(strong(13.))
                         .color(rgb(ink()))
                         .grow(1.),
                 )
+                .child(activity_eye(s))
                 .child(chrome_button(
                     "new-session",
                     &PLUS,
@@ -1047,7 +1087,8 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 )),
         )
         .child(find);
-    if by_state
+    if (by_state || activity)
+        && !s.first_run()
         && let coverage = s.activity_coverage()
         && !coverage.is_empty()
     {
@@ -1092,10 +1133,13 @@ pub fn sidebar(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                     .child(text("Add host").font(ui(12.)).color(rgb(muted_on_rail()))),
             )
             .child(
-                text(count_words(
-                    total,
-                    if by_state { "terminal" } else { "session" },
-                ))
+                text(if activity {
+                    format!("{total} process{}", if total == 1 { "" } else { "es" })
+                } else if by_state {
+                    format!("{total} terminal{}", if total == 1 { "" } else { "s" })
+                } else {
+                    count_words(total, "session")
+                })
                 .key("sidebar-session-count")
                 .font(ui(11.))
                 .color(rgb(muted_on_rail()))

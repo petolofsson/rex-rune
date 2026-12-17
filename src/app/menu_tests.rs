@@ -357,6 +357,7 @@ fn hints_end_on_one_line_with_or_without_a_chevron() {
 fn tooltips_and_hints_follow_a_rebound_or_removed_shortcut() {
     let (mut ws, _rx) = tabbed_workspace("single");
     ws.sidebar.toggle();
+    ws.sidebar.set_width(304.); // Leave room for keycaps beside the filter.
     let mut rt = runtime(ws);
     assert_eq!(
         help(&rt, "identity"),

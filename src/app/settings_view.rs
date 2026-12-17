@@ -403,9 +403,8 @@ fn interface(s: &Workspace) -> El {
                 ),
             ],
         ),
-        section(
-            "Sidebar and tabs",
-            [card([
+        section("Sidebar and tabs", {
+            let mut rows = vec![
                 setting(
                     "Session sidebar",
                     "Hosts and their sessions beside the terminals.",
@@ -413,9 +412,7 @@ fn interface(s: &Workspace) -> El {
                         .flat()
                         .label("Show session sidebar")
                         .hide_label()
-                        .on_toggle_tx(|s: &mut Workspace, tx: &mut Tx| {
-                            s.perform(Intent::Sidebar, tx)
-                        })
+                        .on_toggle(Workspace::toggle_sidebar)
                         .build(k)
                         .key("sidebar-switch"),
                 ),
@@ -434,6 +431,43 @@ fn interface(s: &Workspace) -> El {
                         },
                     ),
                 ),
+            ];
+            if s.settings.vertical_tabs {
+                rows.push(setting(
+                    "Keep tabs in toolbar",
+                    "Show the current session's tabs even when the sidebar is open.",
+                    Switch::new(s.settings.keep_tabs_in_toolbar)
+                        .flat()
+                        .label("Keep tabs in toolbar")
+                        .hide_label()
+                        .on_toggle(|s: &mut Workspace| {
+                            s.cancel_rearrange();
+                            s.settings.keep_tabs_in_toolbar ^= true;
+                            s.reveal_tab_again = true;
+                            s.save();
+                        })
+                        .build(k)
+                        .key("keep-tabs-in-toolbar"),
+                ));
+            }
+            rows.extend([
+                setting_wide(
+                    "Activity density",
+                    "Compact hides app icons, session names and elapsed time.",
+                    segmented_fixed(
+                        "activity-density",
+                        each * 2.,
+                        &densities,
+                        Some(usize::from(s.settings.interface.compact_activity)),
+                        |s, i, tx| {
+                            s.settings.interface.compact_activity = i == 1;
+                            s.save();
+                            tx.instant();
+                        },
+                    )
+                    .label("Activity density"),
+                )
+                .key("activity-density-row"),
                 setting(
                     "Show tab icons",
                     "0–5 distinct programs; focused pane first.",
@@ -443,7 +477,8 @@ fn interface(s: &Workspace) -> El {
                         |s, _| s.step_tab_icons(-1),
                         |s, _| s.step_tab_icons(1),
                     ),
-                ),
+                )
+                .key("tab-icons-row"),
                 select_row(
                     "tab-icon-color",
                     "Use colour for tab icons",
@@ -469,7 +504,8 @@ fn interface(s: &Workspace) -> El {
                         ][i];
                         s.save();
                     },
-                ),
+                )
+                .key("tab-icon-color-row"),
                 super::tab_icons::preview(s),
                 setting(
                     "Tabs fill available space",
@@ -486,7 +522,8 @@ fn interface(s: &Workspace) -> El {
                         })
                         .build(k)
                         .key("tabs-fill"),
-                ),
+                )
+                .key("tabs-fill-row"),
                 setting(
                     "Number tabs",
                     "Each tab's position, as Go to tab counts it.",
@@ -501,9 +538,11 @@ fn interface(s: &Workspace) -> El {
                         })
                         .build(k)
                         .key("tab-numbers"),
-                ),
-            ])],
-        ),
+                )
+                .key("tab-numbers-row"),
+            ]);
+            [card(rows)]
+        }),
         section(
             "Prompts",
             [card([setting(

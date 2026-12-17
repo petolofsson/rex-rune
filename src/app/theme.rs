@@ -824,6 +824,29 @@ icon!(
     r#"circle cx="9" cy="9" r="5""#,
     r#"path d="m13 13 3.5 3.5""#
 );
+icon!(
+    EYE,
+    "rex-eye",
+    r#"path d="M1.5 10Q10 -3 18.5 10Q10 23 1.5 10Z""#,
+    r#"circle cx="10" cy="10" r="2.7""#
+);
+icon!(
+    ACTIVITY_IDLE,
+    "rex-activity-idle",
+    r#"circle cx="10" cy="10" r="8""#,
+    r#"path d="M10 5v5l3 2""#
+);
+icon!(
+    ACTIVITY_WORKING,
+    "rex-activity-working",
+    r#"path d="M10 2a8 8 0 1 1-8 8M3 6l.3-.5M6 3l.5-.3""#
+);
+icon!(
+    ACTIVITY_DONE,
+    "rex-activity-done",
+    r#"circle cx="10" cy="10" r="8""#,
+    r#"path d="m6 10 3 3 5-6""#
+);
 // A funnel: the sidebar's host filter, narrowing the list.
 icon!(
     FILTER,

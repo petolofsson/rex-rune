@@ -424,9 +424,8 @@ impl Workspace {
             Item::Tab(rail, _, session, id) => {
                 let shown = match rail {
                     Rail::Toolbar => {
-                        !self.slots.in_workspace()
-                            && host == self.active
-                            && !self.sidebar_tabs()
+                        host == self.active
+                            && super::toolbar::ordinary_tabs(self)
                             && model.selected.as_ref() == Some(session)
                     }
                     Rail::Slot(slot) => {

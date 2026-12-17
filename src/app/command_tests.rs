@@ -111,6 +111,7 @@ const IDS: &[&str] = &[
     "host.stop_server",
     "host.remove",
     "view.sidebar",
+    "view.sidebar_activity",
     "view.tab_position",
     "view.tabs_by_state",
     "view.pane_density",
@@ -208,6 +209,60 @@ fn run(ws: &mut Workspace, action: &str) {
         actions::run(ws, action, &Value::Null, &mut rune::Tx::default()),
         "{action}"
     );
+}
+
+#[test]
+fn keyboard_sidebar_commands_follow_the_visible_layout() {
+    use rex_rune::settings::TabPosition;
+    let (mut ws, _rx) = tabbed_workspace("single");
+    assert!(!command(&ws, "host.filter").entry.enabled);
+    assert_eq!(
+        command(&ws, "view.sidebar_activity").entry.label,
+        "Toggle Activity"
+    );
+    choose(&mut ws, "view.sidebar_activity");
+    assert!(ws.activity_sidebar() && ws.sidebar.is_open());
+    ws.toggle_sidebar();
+    choose(&mut ws, "view.sidebar_activity");
+    assert!(ws.activity_sidebar());
+    choose(&mut ws, "view.sidebar_activity");
+    assert!(!ws.activity_sidebar() && ws.sidebar.is_open());
+    assert_eq!(ws.settings.tab_position(), TabPosition::Top);
+    ws.settings.keep_tabs_in_toolbar = true;
+    ws.set_tab_position(TabPosition::Sidebar);
+    assert!(command(&ws, "host.filter").entry.enabled);
+    assert_eq!(
+        command(&ws, "host.filter").entry.label,
+        "Filter sidebar tabs…"
+    );
+    assert_eq!(
+        command(&ws, "view.tab_position").entry.label,
+        "Show tabs in toolbar only"
+    );
+    assert_eq!(command(&ws, "tab.move_left").entry.label, "Move tab up");
+    choose(&mut ws, "view.sidebar_activity");
+    assert!(ws.activity_sidebar());
+    assert_eq!(command(&ws, "tab.move_left").entry.label, "Move tab left");
+    assert_eq!(
+        command(&ws, "host.filter").entry.label,
+        "Filter sidebar activity…"
+    );
+    choose(&mut ws, "host.filter");
+    assert!(ws.entries().iter().any(|e| e.label == "Show Idle Tabs"));
+    ws.close_panel(&mut rune::Tx::default());
+    choose(&mut ws, "view.tabs_by_state");
+    choose(&mut ws, "view.sidebar_activity");
+    assert!(ws.by_state() && !ws.activity_sidebar());
+    assert_eq!(
+        command(&ws, "host.filter").entry.label,
+        "Filter sidebar tabs…"
+    );
+    assert!(ws.settings.keep_tabs_in_toolbar);
+    choose(&mut ws, "view.tab_position");
+    assert_eq!(ws.settings.tab_position(), TabPosition::Top);
+    choose(&mut ws, "view.tab_position");
+    assert_eq!(ws.settings.tab_position(), TabPosition::Sidebar);
+    assert!(ws.settings.keep_tabs_in_toolbar);
 }
 
 fn notices(ws: &Workspace) -> Vec<&str> {
@@ -422,7 +477,8 @@ fn a_search_is_one_list_with_the_best_match_first() {
     search(&mut ws, "quit");
     assert_eq!(labels(&ws), ["Close app"]);
     search(&mut ws, "view");
-    assert_eq!(labels(&ws).len(), 15, "every View command");
+    assert_eq!(labels(&ws).len(), 16, "every View command");
+    assert!(labels(&ws).iter().any(|label| label == "Toggle Activity"));
     // A shortcut is found as typed, not by its letters.
     search(&mut ws, "ctrl shift d");
     // The exact D shortcut ranks ahead of the Down prefix.

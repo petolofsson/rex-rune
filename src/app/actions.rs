@@ -296,6 +296,22 @@ pub enum Remote {
 }
 
 impl Spec {
+    // Implicit targets can still refer to the layout before the Activity click.
+    // Muting a specific window is safe even while focus is changing.
+    fn needs_confirmed_pane(&self, args: &Value) -> bool {
+        use Handler::*;
+        match self.handler {
+            MuteTab => args.get("window_id").is_none(),
+            Compatibility => self.name.starts_with("pane."),
+            PinTab | SendKey | CloseTab | CloseOtherTabs | CloseSession | ClosePane
+            | CloseLayer | StopServer | RenameTab | RenameSession | MoveTab | MoveTabPrevious
+            | MoveTabNext | NewTab | Split | ZoomPane | FocusPane | FocusNextPane
+            | FocusPreviousPane | FloatPane | NewFloatingPane | MinimizeLayer | RestoreLayer
+            | RaiseLayer | ReturnToTiles => true,
+            _ => false,
+        }
+    }
+
     pub fn remote(&self) -> Remote {
         use Handler::*;
         match self.handler {
@@ -893,6 +909,9 @@ pub fn run(s: &mut Workspace, name: &str, args: &Value, tx: &mut Tx) -> bool {
         return false;
     };
     if s.in_copy_mode() && spec.blocked_in_copy_mode() {
+        return true;
+    }
+    if spec.needs_confirmed_pane(args) && s.input_waits_for_pane() {
         return true;
     }
     if !matches!(spec.handler, Handler::FocusHistoryReverse) {

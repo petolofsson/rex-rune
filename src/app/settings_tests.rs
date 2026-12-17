@@ -777,6 +777,104 @@ fn by_state_is_searchable_and_opens_the_rail_even_at_minimum_width() {
 }
 
 #[test]
+fn keep_tabs_in_toolbar_is_an_independent_sidebar_preference() {
+    use rex_rune::settings::TabPosition;
+    for (scale, size) in [
+        (1., (640., 480.)),
+        (1., (1024., 700.)),
+        (1.3, (1280., 800.)),
+    ] {
+        let mut rt = settings_at(SettingsSection::Interface, scale, size);
+        let switch = "keep-tabs-in-toolbar";
+        rt.update(|_, tx| tx.scroll_center("tab-position"));
+        settle(&mut rt);
+        assert!(!has(&rt, switch));
+        rt.update(|_, tx| tx.focus("sidebar-switch", true));
+        settle(&mut rt);
+        press(&mut rt, Key::Text(" ".into()));
+        assert!(rt.state.sidebar.is_open());
+        assert!(!has(&rt, switch));
+        press(&mut rt, Key::Tab);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.focused && e.label.as_deref() == Some("Top"))
+        );
+        press(&mut rt, Key::Right);
+        press(&mut rt, Key::Text(" ".into()));
+        assert_eq!(rt.state.settings.tab_position(), TabPosition::Sidebar);
+        assert!(!rt.state.settings.keep_tabs_in_toolbar);
+        press(&mut rt, Key::Tab);
+        assert!(focused(&rt).unwrap().ends_with(switch));
+        press(&mut rt, Key::Text(" ".into()));
+        assert!(focused(&rt).unwrap().ends_with(switch));
+        let saved = relaunch(&rt.state);
+        assert!(saved.sidebar_tabs() && saved.settings.keep_tabs_in_toolbar && !saved.by_state());
+        press(&mut rt, Key::Tab);
+        assert!(focused(&rt).unwrap().contains("activity-density"));
+        for position in [TabPosition::Top, TabPosition::ByState] {
+            rt.update(|s, _| s.set_tab_position(position));
+            settle(&mut rt);
+            assert_eq!(has(&rt, switch), position != TabPosition::Top);
+            assert!(rt.state.settings.keep_tabs_in_toolbar);
+        }
+        rt.update(|s, _| {
+            s.settings_nav.search.text = "keep tabs in toolbar".into();
+            s.settings_search_changed();
+        });
+        let hit = rt
+            .state
+            .settings_nav
+            .hits()
+            .iter()
+            .position(|h| h.label == "Keep tabs in toolbar")
+            .unwrap();
+        rt.update(|s, tx| s.open_settings_hit(hit, tx));
+        settle(&mut rt);
+        let [x, y, w, h] = rect(&rt, switch);
+        assert!(x > 0. && x + w <= size.0 && y > 0. && y + h <= size.1);
+        click(&mut rt, switch);
+        settle(&mut rt);
+        let saved = relaunch(&rt.state);
+        assert!(saved.by_state() && !saved.settings.keep_tabs_in_toolbar);
+    }
+}
+
+#[test]
+fn activity_density_is_searchable_and_saved_independently_of_pane_density() {
+    let mut rt = settings_at(SettingsSection::Interface, 1., (640., 480.));
+    let panes = rt.state.settings.pane_density;
+    assert!(!rt.state.settings.interface.compact_activity);
+    rt.update(|s, _| {
+        s.settings_nav.search.text = "Activity density".into();
+        s.settings_search_changed();
+    });
+    let hit = rt
+        .state
+        .settings_nav
+        .hits()
+        .iter()
+        .position(|h| h.label == "Activity density")
+        .unwrap();
+    rt.update(|s, tx| s.open_settings_hit(hit, tx));
+    settle(&mut rt);
+    let [x, y, w, h] = rect(&rt, "activity-density");
+    assert!(x > 0. && x + w <= 640. && y > 0. && y + h <= 480.);
+    rt.pointer_down(x + w * 0.75, y + h / 2.);
+    rt.pointer_up(x + w * 0.75, y + h / 2.);
+    settle(&mut rt);
+    let saved = relaunch(&rt.state);
+    assert!(saved.settings.interface.compact_activity);
+    assert_eq!(saved.settings.pane_density, panes);
+    press(&mut rt, Key::Left);
+    press(&mut rt, Key::Text(" ".into()));
+    let saved = relaunch(&rt.state);
+    assert!(!saved.settings.interface.compact_activity);
+    assert_eq!(saved.settings.pane_density, panes);
+    assert!(!saved.activity_sidebar() && !saved.sidebar.is_open());
+}
+
+#[test]
 fn disclosure_rows_and_segments_work_from_the_keyboard() {
     let mut rt = settings_at(SettingsSection::Terminal, 1., (1440., 1000.));
     press(&mut rt, Key::Tab); // Close

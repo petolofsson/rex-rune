@@ -383,6 +383,9 @@ pub struct Settings {
     pub window_size: Option<[f32; 2]>,
     pub interface: interface::InterfaceConfig,
     pub vertical_tabs: bool,
+    /// Keep the current session's toolbar tabs visible with either sidebar layout.
+    #[serde(rename = "tabs_in_both", skip_serializing_if = "std::ops::Not::not")]
+    pub keep_tabs_in_toolbar: bool,
     /// Read the pair through `tab_position`. Older clients see Sidebar.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub tabs_by_state: bool,
@@ -557,6 +560,7 @@ impl Default for Settings {
             interface: interface::InterfaceConfig::default(),
             vertical_tabs: false,
             tabs_by_state: false,
+            keep_tabs_in_toolbar: false,
             pane_density: PaneDensity::default(),
             pane_header: PaneHeader::default(),
             pane_padding: 8.,
@@ -1661,6 +1665,46 @@ mod tests {
         assert_eq!(
             Settings::load(&path).unwrap().tab_position(),
             TabPosition::ByState
+        );
+    }
+
+    #[test]
+    fn toolbar_tabs_and_tab_position_merge_independently_across_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        for toolbar_first in [true, false] {
+            Settings::default().save(&path).unwrap();
+            let mut a = Settings::load(&path).unwrap();
+            let mut b = Settings::load(&path).unwrap();
+            a.keep_tabs_in_toolbar = true;
+            b.set_tab_position(TabPosition::ByState);
+            if toolbar_first {
+                a.save_merged(&path).unwrap();
+                b.save_merged(&path).unwrap();
+            } else {
+                b.save_merged(&path).unwrap();
+                a.save_merged(&path).unwrap();
+            }
+            let saved = Settings::load(&path).unwrap();
+            assert!(saved.keep_tabs_in_toolbar);
+            assert_eq!(saved.tab_position(), TabPosition::ByState);
+        }
+    }
+
+    #[test]
+    fn toolbar_tabs_read_the_existing_key_and_omit_the_default() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{"vertical_tabs":true,"tabs_by_state":true,"tabs_in_both":true}"#,
+        )
+        .unwrap();
+        assert!(settings.keep_tabs_in_toolbar);
+        assert_eq!(settings.tab_position(), TabPosition::ByState);
+        settings.keep_tabs_in_toolbar = false;
+        assert!(
+            serde_json::to_value(settings)
+                .unwrap()
+                .get("tabs_in_both")
+                .is_none()
         );
     }
 
